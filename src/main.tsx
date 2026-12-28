@@ -16,6 +16,13 @@ const VIEWS: Record<string, ComponentType> = {
 const view = new URLSearchParams(window.location.search).get("view") ?? "";
 const Root = VIEWS[view] ?? App;
 
+// No browser menu (Back, Refresh...) on a right-click, except where it helps: Cut, Copy
+// and Paste in text boxes and on selected text.
+document.addEventListener("contextmenu", (e) => {
+  const inText = (e.target as Element | null)?.closest?.("input, textarea, [contenteditable]");
+  if (!inText && !window.getSelection()?.toString()) e.preventDefault();
+});
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <Root />

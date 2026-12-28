@@ -122,6 +122,8 @@ struct Icon {
     version: u32,
     tip: String,
     hidden: bool,
+    /// Its app has been told once that the icon is missing (see `should_add_again`).
+    prompted: bool,
     image: Option<String>,
     tone: &'static str,
 }
@@ -174,7 +176,8 @@ fn apply(icons: &mut Vec<Icon>, n: &Notice, accepted: bool, draw: impl Fn(u32) -
     if n.flags & NIF_MESSAGE != 0 {
         i.callback = n.callback;
     }
-    if n.flags & NIF_TIP != 0 {
+    // An icon added again can start out blank; keep what it said before.
+    if n.flags & NIF_TIP != 0 && !(n.op == NIM_ADD && n.tip.is_empty()) {
         i.tip = n.tip.clone();
     }
     if n.flags & NIF_STATE != 0 && n.state_mask & NIS_HIDDEN != 0 {
@@ -187,6 +190,20 @@ fn apply(icons: &mut Vec<Icon>, n: &Notice, accepted: bool, draw: impl Fn(u32) -
         }
     }
     true
+}
+
+/// Some apps (Windows Security) answer `ask_for_icons` by updating the icon they already
+/// have, without saying where its clicks go. Told that the icon is missing, they add it
+/// again in full. Once per icon, in case an app doesn't.
+fn should_add_again(icons: &mut [Icon], n: &Notice) -> bool {
+    if n.op != NIM_MODIFY {
+        return false;
+    }
+    let found = icons.iter_mut().find(|i| match (&i.guid, &n.guid) {
+        (Some(a), Some(b)) => a == b,
+        _ => i.hwnd == n.hwnd && i.uid == n.uid,
+    });
+    found.is_some_and(|i| i.callback == 0 && !std::mem::replace(&mut i.prompted, true))
 }
 
 /// An app's icon handle as a PNG data URL, and whether it is a plain "light" or "dark"
@@ -386,7 +403,7 @@ fn listen() -> windows::core::Result<()> {
         WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
         ASKED.store(false, Ordering::SeqCst);
         keep_in_front(hwnd, real);
-        SetTimer(Some(hwnd), TICK, 100, None);
+        SetTimer(Some(hwnd), TICK, if cfg!(test) { 10 } else { 100 }, None);
         // Stopped while this was being set up.
         if !WANTED.load(Ordering::SeqCst) {
             let _ = DestroyWindow(hwnd);
@@ -520,6 +537,9 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         // `ask_for_icons`. The icon is there, so don't let the app think it failed.
                         if n.op == NIM_ADD {
                             return LRESULT(1);
+                        }
+                        if should_add_again(&mut ICONS.lock().unwrap(), &n) {
+                            return LRESULT(0);
                         }
                     }
                 }
@@ -747,6 +767,13 @@ mod tests {
         assert!(!apply(&mut l, &other, false, pic));
         assert!(apply(&mut l, &other, true, pic));
         assert_eq!(l.len(), 2);
+        // One that doesn't say where clicks go is asked, once, to be added again.
+        let bare = Notice { uid: 3, ..tip.clone() };
+        assert!(apply(&mut l, &bare, true, pic));
+        assert!(should_add_again(&mut l, &bare));
+        assert!(!should_add_again(&mut l, &bare));
+        assert!(!should_add_again(&mut l, &tip), "this one has a callback");
+        l.pop();
         let hide = Notice { op: NIM_MODIFY, hwnd: 1, uid: 1, flags: NIF_STATE, state: 1, state_mask: 1, ..Default::default() };
         apply(&mut l, &hide, true, pic);
         assert!(l[0].hidden);
@@ -780,8 +807,49 @@ mod tests {
         }
     }
 
+    /// What the apps on this PC have, and whether each can be clicked. Unlike `live_tray`
+    /// it also works while an installed dock is running. LUMA_TRAY_SHEET=<file> saves the list.
+    #[test]
+    #[ignore]
+    fn live_list() {
+        WANTED.store(true, Ordering::SeqCst);
+        start();
+        std::thread::sleep(Duration::from_secs(5));
+        let list = tray_icons();
+        for i in ICONS.lock().unwrap().iter() {
+            println!("callback {:<5x} version {} {}", i.callback, i.version, i.tip.lines().next().unwrap_or(""));
+        }
+        for i in &list {
+            println!("{:<34} {:<6} picture {:<5} {}", i.name, i.tone, i.image.is_some(), i.tip.replace(['\r', '\n'], " / "));
+        }
+        if let Ok(file) = std::env::var("LUMA_TRAY_SHEET") {
+            std::fs::write(file, serde_json::to_string(&list).unwrap()).unwrap();
+        }
+        // LUMA_TRAY_CLICK=<name>: right-click that icon, see its menu open, and close it.
+        if let Ok(name) = std::env::var("LUMA_TRAY_CLICK") {
+            let icon = list.iter().find(|i| i.name.contains(&name)).expect("that icon");
+            let owner = window_of(ICONS.lock().unwrap().iter().find(|i| i.id == icon.id).unwrap().hwnd);
+            tray_click(icon.id, "right".into()).unwrap();
+            std::thread::sleep(Duration::from_millis(700));
+            let mut menu = None;
+            let mut after = None;
+            while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32768"), None) } {
+                if apps::window_pid(h) == apps::window_pid(owner) && unsafe { IsWindowVisible(h).as_bool() } {
+                    menu = Some(h);
+                }
+                after = Some(h);
+            }
+            unsafe {
+                let _ = PostMessageW(Some(owner), WM_CANCELMODE, WPARAM(0), LPARAM(0));
+            }
+            println!("menu opened: {}", menu.is_some());
+        }
+        stop();
+        assert!(!list.is_empty());
+    }
+
     /// Against this PC's real Explorer and apps: `cargo test live_tray -- --ignored --nocapture`.
-    /// Clicks only an icon of its own. LUMA_TRAY_SHEET=<file> saves what was found.
+    /// Clicks only an icon of its own. Needs the installed dock closed.
     #[test]
     #[ignore]
     fn live_tray() {
@@ -852,13 +920,6 @@ mod tests {
             assert!(Shell_NotifyIconW(NOTIFY_ICON_MESSAGE(NIM_DELETE), &nid).as_bool());
             assert!(!ICONS.lock().unwrap().iter().any(|i| i.id == mine.id));
 
-            let list = tray_icons();
-            for i in &list {
-                println!("{:<34} {:<6} picture {:<5} {}", i.name, i.tone, i.image.is_some(), i.tip.replace(['\r', '\n'], " / "));
-            }
-            if let Ok(file) = std::env::var("LUMA_TRAY_SHEET") {
-                std::fs::write(file, serde_json::to_string(&list).unwrap()).unwrap();
-            }
             stop();
             std::thread::sleep(Duration::from_millis(1500));
             assert_eq!(FindWindowW(CLASS, None).unwrap(), real, "gone without a trace");
