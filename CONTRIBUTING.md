@@ -65,6 +65,8 @@ src-tauri/src/        Rust back end
   settings.rs         Settings, Start with Windows
   online.rs           Online services (Stripe, GitHub, mail…)
   ai_usage.rs         AI plan limits and spend
+  quick.rs            Power, VPN, device batteries, recorder, air quality, Home Assistant
+  trayicons.rs        Other apps' tray icons, read on their way to Explorer (start with the notes at its top)
   secrets.rs          Encrypting API keys with Windows DPAPI
 site/                 The landing page (deployed by Vercel)
 scripts/              Release helpers

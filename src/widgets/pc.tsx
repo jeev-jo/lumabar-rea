@@ -138,7 +138,7 @@ export function NetworkPanel() {
 
 const DEMO_STATUS: Partial<Status> = { battery: { percent: 76, charging: true, minutes_left: null } };
 
-function useBattery(preview?: boolean) {
+export function useBattery(preview?: boolean) {
   const live = useSystemStatus();
   return preview ? DEMO_STATUS.battery! : live?.battery;
 }
@@ -287,6 +287,19 @@ function TopTile({ instance, preview, by }: WidgetProps & { by: "cpu" | "memory"
   const rows = (by === "cpu" ? t?.by_cpu : t?.by_memory) ?? [];
   const n = { s: 1, m: 2, l: 3 }[instance.size];
   const show = (a: AppLoad) => (by === "cpu" ? loadPct(a.cpu) : bytes(a.memory));
+  if (instance.size !== "s") {
+    return (
+      <div className="w-top3 names" onDoubleClick={() => !preview && invoke("open_task_manager")} title={`The apps using the most ${by === "cpu" ? "CPU" : "memory"}`}>
+        {rows.slice(0, n).map((a) => (
+          <span key={a.exe || a.name} className="load">
+            <AppGlyph exe={a.exe} name={a.name} />
+            <span className="nm">{a.name}</span>
+            <b>{show(a)}</b>
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
     <div
       className={`w-top3 ${instance.size}`}
@@ -295,7 +308,7 @@ function TopTile({ instance, preview, by }: WidgetProps & { by: "cpu" | "memory"
     >
       <small className="lbl">{by === "cpu" ? "CPU" : "RAM"}</small>
       {rows.slice(0, n).map((a) => (
-        <span key={a.exe || a.name} className="app">
+        <span key={a.exe || a.name} className="load">
           <AppGlyph exe={a.exe} name={a.name} />
           <b>{show(a)}</b>
         </span>
@@ -327,7 +340,7 @@ function UnitTile({ instance, unit }: WidgetProps & { unit: "day" | "month" }) {
   const label = unit === "day" ? "Today" : now.toLocaleDateString([], { month: "long" });
   return (
     <div className={`w-unit ${instance.size}`} title={`${(f * 100).toFixed(1)}% of ${unit === "day" ? "today" : "this month"} has passed`}>
-      <Ring percent={f * 100} size={26} />
+      <Ring percent={f * 100} size={26} of="time" />
       {instance.size === "s" ? (
         <b>{Math.floor(f * 100)}%</b>
       ) : (

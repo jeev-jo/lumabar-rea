@@ -118,6 +118,15 @@ export function until(iso: string | null) {
   return `resets in ${d ? `${d}d ` : ""}${h ? `${h}h ` : ""}${!d ? `${m}m` : ""}`.trim();
 }
 
+/** The same, short enough for a tile: "2h 14m", "3d". */
+export function untilShort(iso: string | null) {
+  if (!iso) return "";
+  const mins = Math.round((new Date(iso).getTime() - Date.now()) / 60_000);
+  if (Number.isNaN(mins) || mins <= 0) return "";
+  if (mins >= 1440) return `${Math.floor(mins / 1440)}d ${Math.floor((mins % 1440) / 60)}h`;
+  return mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins}m`;
+}
+
 const level = (p: number) => (p >= 90 ? "critical" : p >= 70 ? "warning" : "ok");
 
 export function MeterBar({ m, thin }: { m: Meter; thin?: boolean }) {
@@ -196,13 +205,14 @@ function Tile({ instance, preview, provider }: WidgetProps<AiConfig> & { provide
   const shown = main.length > 1 ? main : meters.slice(0, 2);
   if (shown.length > 1 && instance.size !== "s") {
     return (
-      <div className={`w-ai multi ${instance.size}${stale ? " stale" : ""}`} title={title}>
+      <div className={`w-ai multi ${instance.size}${stale ? " stale" : ""}`} title={[title, ...shown.map((m) => `${m.label}: ${until(m.resets_at)}`)].join("\n")}>
         {icon}
         <span className="mrows">
           {shown.map((m) => (
             <span key={m.label} className="mrow">
               <small>{m.label}</small>
               <MeterBar m={m} thin />
+              {instance.size === "l" && <em>{untilShort(m.resets_at)}</em>}
               <b>{Math.round(m.percent)}%</b>
             </span>
           ))}

@@ -1,4 +1,5 @@
 import * as M from "./messages";
+import * as Q from "./quick";
 import {
   MicPanel,
   MicTile,
@@ -419,6 +420,8 @@ const MORE: WidgetKind[] = [
   w("timeline", "Day timeline", "Productivity", "Your day on one line: time on the PC hour by hour, where you are now, and daylight.", ML, "l", [360, 360], { Tile: T.DayTimelineTile, Panel: T.DayTimelinePanel }),
   w("timer", "Timer", "Productivity", "A one-click countdown with a chime.", ALL, "m", [300, 340], { Tile: T.TimerTile, Panel: T.TimerPanel }),
   w("stopwatch", "Stopwatch", "Productivity", "Start, pause and lap.", ALL, "m", [300, 360], { Tile: T.StopwatchTile, Panel: T.StopwatchPanel }),
+  w("breaks", "Breaks", "Productivity", "Reminders to rest your eyes, stand up and drink water.", ALL, "m", [350, 330], { Tile: Q.BreaksTile, Panel: Q.BreaksPanel }),
+  svc("notion", "Notion", "Productivity", "The pages edited last in your Notion workspace.", ALL, "m", 460),
   svc("calendar", "Calendar", "Productivity", "Your next event, from a Google, Outlook or iCloud calendar's private address.", ALL, "l", 440),
   svc("currency", "Currency", "Productivity", "Convert between currencies at today's rate.", ALL, "m", 460),
 
@@ -440,6 +443,7 @@ const MORE: WidgetKind[] = [
   w("wx_forecast", "Today & forecast", "Weather", "Now, plus the next three days.", ALL, "l", [340, 420], { Tile: TodayForecastTile, Panel: WeatherPanel }),
   w("wx_status", "Weather status", "Weather", "The conditions in words.", ALL, "m", [340, 420], { Tile: WeatherStatusTile, Panel: WeatherPanel }),
   w("wx_hourly", "Hourly", "Weather", "The next few hours.", ALL, "l", [340, 420], { Tile: HourlyTile, Panel: WeatherPanel }),
+  w("air", "UV & air", "Weather", "The UV index and air quality for your city.", ALL, "m", [330, 430], { Tile: Q.AirTile, Panel: Q.AirPanel }),
   w("wx_sun", "Sunrise & sunset", "Weather", "Where the sun is between sunrise and sunset.", ALL, "m", [340, 420], { Tile: SunTile, Panel: WeatherPanel }),
 
   // System
@@ -452,6 +456,9 @@ const MORE: WidgetKind[] = [
   w("brightness", "Brightness", "System", "The screen's brightness, with a slider.", ALL, "m", [300, 220], { Tile: P.BrightnessTile, Panel: P.BrightnessPanel }),
   w("language", "Language", "System", "Your keyboard layout; click to switch.", SM, "s", [300, 260], { Tile: P.LanguageTile, Panel: P.LanguagePanel }),
   w("whatsapp", "WhatsApp", "Productivity", "Messages waiting and who wrote last, from Windows' notifications.", ALL, "m", [320, 380], { Tile: M.WhatsAppTile, Panel: M.WhatsAppPanel }),
+  w("power", "Power", "System", "Lock, sleep, sign out, restart or shut down.", SM, "s", [300, 260], { Tile: Q.PowerTile, Panel: Q.PowerPanel }),
+  w("vpn", "VPN", "System", "Whether a VPN is on, with Connect and Disconnect for the ones set up in Windows.", SM, "m", [330, 300], { Tile: Q.VpnTile, Panel: Q.VpnPanel }),
+  w("devices", "Device batteries", "System", "This PC and your Bluetooth headphones, mouse and more, as rings.", ALL, "m", [320, 340], { Tile: Q.DevicesTile, Panel: Q.DevicesPanel }),
   w("notifications", "Notifications", "System", "Open the notification center.", SM, "s", [300, 180], { Tile: P.NotificationsTile, Panel: P.NotificationsPanel }),
   w("keyboard", "Keyboard", "System", "Open the on-screen keyboard.", SM, "s", [300, 180], { Tile: P.KeyboardTile, Panel: P.KeyboardPanel }),
   w("battery_ring", "Battery ring", "System", "Charge as a ring that pulses while plugged in.", ALL, "s", [300, 220], { Tile: P.BatteryRingTile, Panel: BatteryPanel }),
@@ -467,6 +474,8 @@ const MORE: WidgetKind[] = [
   w("now_mini", "Now playing mini", "Media", "A round play button with the cover.", ALL, "s", [260, 330], { Tile: P.NowMiniTile, Panel: NowPlayingPanel }),
   w("now_bar", "Now playing bar", "Media", "Track, a bar, and skip.", ML, "l", [260, 330], { Tile: P.NowBarTile, Panel: NowPlayingPanel }),
 
+  w("recorder", "Recorder", "Media", "Record the microphone with one click.", SM, "s", [300, 300], { Tile: Q.RecorderTile, Panel: Q.RecorderPanel }),
+
   // Apps & Files
   w("apps", "Apps", "Apps & Files", "Start, your apps and open windows.", SM, "s", [340, 440], { Tile: P.AppsTile, Panel: P.AppsPanel }),
   w("recent", "Recently opened", "Apps & Files", "Files and folders you opened lately.", ALL, "m", [340, 420], { Tile: P.RecentTile, Panel: P.RecentPanel }),
@@ -481,6 +490,8 @@ const MORE: WidgetKind[] = [
   svc("github_notifications", "GitHub", "Online & Mail", "Unread GitHub notifications.", ALL, "s", 420),
   svc("github_overview", "GitHub overview", "Online & Mail", "Notifications, open pull requests and stars.", ALL, "m", 460),
   svc("leetcode", "LeetCode", "Online & Mail", "Problems solved and your streak.", ALL, "m", 400),
+
+  w("home", "Home Assistant", "Online & Mail", "Your lights, switches and scenes; put one on the dock.", ALL, "m", [350, 520], { Tile: Q.HomeTile, Panel: Q.HomePanel }),
 
   // Finance
   w("revenue_total", "Total revenue", "Finance", "All your stores' last 30 days together, with a monthly goal.", ALL, "m", [340, 420], { Tile: TotalRevenueTile, Panel: TotalRevenuePanel }),
@@ -502,6 +513,7 @@ const MORE: WidgetKind[] = [
   // Stocks
   svc("stock", "Stock", "Stocks", "One ticker with today's line.", ALL, "l", 420),
   svc("watchlist", "Watchlist", "Stocks", "Up to six tickers at a glance.", ALL, "l", 440),
+  svc("metals", "Gold & silver", "Stocks", "Today's gold and silver prices, in your currency.", ALL, "m", 500),
   svc("crypto", "Crypto", "Stocks", "A coin's price, 24-hour change and line.", ALL, "l", 440),
 
   // Analytics

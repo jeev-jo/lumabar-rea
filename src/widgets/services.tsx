@@ -6,7 +6,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { KeyForm, MeterBar, ServiceIcon, time, until } from "./ai";
+import { KeyForm, MeterBar, ServiceIcon, time, until, untilShort } from "./ai";
+import { MonthGrid } from "./clocks";
 import { useSettings } from "../settings";
 import { updateConfig, useWidgetData, type WidgetProps } from "./shared";
 
@@ -47,6 +48,8 @@ export type ServiceDef = {
   fields?: Field[];
   /** Refresh interval in ms (default one minute). */
   every?: number;
+  /** Large tiles show the first detail ("Delivered 98%") rather than the service's name. */
+  tileLine?: boolean;
   demo: Partial<Reading>;
 };
 
@@ -110,6 +113,7 @@ function Spark({ values, up }: { values: number[]; up?: boolean }) {
   const pts = values.map((v, i) => `${((i / (values.length - 1)) * w).toFixed(2)},${(h - 2 - ((v - min) / span) * (h - 4)).toFixed(2)}`);
   return (
     <svg className={`spark${up === undefined ? "" : up ? " up" : " down"}`} viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden>
+      <polygon points={`0,${h} ${pts.join(" ")} ${w},${h}`} />
       <polyline points={pts.join(" ")} fill="none" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
@@ -200,6 +204,15 @@ function fmtWhen(v: string) {
   return sameDay ? t : `${day} ${t}`;
 }
 
+/** Daily money: the last 7 days against the 7 before them. */
+function weekChange(r: Reading): number | null {
+  const s = r.series ?? [];
+  if (!r.currency || s.length < 14) return null;
+  const sum = (a: number[]) => a.reduce((n, v) => n + v, 0);
+  const [now, before] = [sum(s.slice(-7)), sum(s.slice(-14, -7))];
+  return before > 0 ? ((now - before) / before) * 100 : null;
+}
+
 const isDown = (s: string) => /(^|\s)-\d/.test(s);
 
 function ServiceTile({ instance, preview, def }: WidgetProps & { def: ServiceDef }) {
@@ -242,6 +255,7 @@ function ServiceTile({ instance, preview, def }: WidgetProps & { def: ServiceDef
                 <span key={m.label} className="mrow">
                   <small>{m.label}</small>
                   <MeterBar m={m} thin />
+                  {size === "l" && <em>{untilShort(m.resets_at)}</em>}
                   <b>{Math.round(m.percent)}%</b>
                 </span>
               ))}
@@ -265,19 +279,49 @@ function ServiceTile({ instance, preview, def }: WidgetProps & { def: ServiceDef
         </div>
       );
     }
-    case "chart":
+    case "chart": {
+      const change = weekChange(r);
       return (
-        <div className={cls} title={title}>
+        <div className={cls} title={change === null ? title : `${title}\nLast 7 days: ${change >= 0 ? "+" : ""}${change.toFixed(0)}% on the 7 before`}>
           {size !== "m" && icon}
           <span className="value">
             <b>{r.headline}</b>
-            {size !== "s" && <small>{def.short}</small>}
+            {size !== "s" && change !== null ? (
+              <small className={change < 0 ? "neg" : "pos"}>
+                {change < 0 ? "▼" : "▲"} {Math.abs(change).toFixed(0)}% wk
+              </small>
+            ) : (
+              size !== "s" && <small>{def.short}</small>
+            )}
           </span>
           {size !== "s" && <Spark values={series} />}
         </div>
       );
+    }
     case "list": {
       const first = r.items?.[0];
+      if (def.provider === "metals") {
+        return (
+          <div className={`${cls} quotes`} title={(r.items ?? []).map((q) => `${q.title}: ${q.value} (${q.detail})`).join("\n")}>
+            {(r.items ?? []).slice(0, size === "s" ? 1 : 2).map((q) => (
+              <span key={q.title} className="q">
+                <small>
+                  {q.title} {size === "l" && <span className={isDown(q.detail) ? "neg" : "pos"}>{q.detail}</span>}
+                </small>
+                <b>{q.value}</b>
+              </span>
+            ))}
+          </div>
+        );
+      }
+      if (def.provider === "notion") {
+        return (
+          <div className={cls} title={`${r.caption}: ${r.headline}`}>
+            {icon}
+            {size !== "s" && <span className="first">{r.headline}</span>}
+          </div>
+        );
+      }
       if (def.provider === "watchlist") {
         const items = (r.items ?? []).slice(0, size === "l" ? 3 : size === "m" ? 2 : 1);
         return (
@@ -345,7 +389,7 @@ function ServiceTile({ instance, preview, def }: WidgetProps & { def: ServiceDef
       {icon}
       <span className="value">
         <b>{r.headline}</b>
-        {size === "l" && <small>{def.short}</small>}
+        {size === "l" && <small>{def.tileLine && r.lines[0] ? `${r.lines[0][0]} ${r.lines[0][1]}` : def.short}</small>}
       </span>
     </div>
   );
@@ -444,6 +488,9 @@ function ServicePanel({ instance, def }: WidgetProps & { def: ServiceDef }) {
 
       {r && r.provider === def.provider && (
         <div className={`reading${result?.stale ? " stale" : ""}`}>
+          {def.view === "calendar" && !!r.items?.length && (
+            <MonthGrid now={Date.now()} marks={new Set(r.items.map((it) => new Date(it.value.includes("T") ? it.value : `${it.value}T00:00`).toDateString()))} />
+          )}
           {r.meters.length === 0 && def.view !== "calendar" && (
             <div className="headline">
               <b>{r.headline}</b>
@@ -490,7 +537,7 @@ function ServicePanel({ instance, def }: WidgetProps & { def: ServiceDef }) {
       )}
 
       <div className="actions">
-        <span className="fine">{def.every && def.every >= 600_000 ? `Checks every ${def.every / 60_000} minutes` : "Checks every minute"}</span>
+        <span className="fine">{def.every && def.every > 60_000 ? `Checks every ${def.every / 60_000} minutes` : "Checks every minute"}</span>
         <button className="refresh" disabled={busy} onClick={() => refresh(true)}>
           {busy ? "Checking…" : "Refresh"}
         </button>
@@ -555,7 +602,7 @@ export const DEFS: Record<string, ServiceDef> = {
     view: "meters",
     keyHint: "Your Z.ai (or Zhipu BigModel) Coding Plan API key.",
     every: 2 * 60_000,
-    demo: { headline: "27%", caption: "GLM Coding Plan, session", meters: [{ label: "Session", percent: 27, resets_at: null }, { label: "Tools, monthly", percent: 8, resets_at: null }] },
+    demo: { headline: "27%", caption: "GLM Coding Plan, session", meters: [{ label: "Session", percent: 27, resets_at: null }, { label: "Tools", percent: 8, resets_at: null }] },
   },
   opencode: {
     provider: "opencode",
@@ -630,6 +677,38 @@ export const DEFS: Record<string, ServiceDef> = {
     demo: { headline: "0.95 EUR", caption: "1 USD in EUR" },
   },
 
+  metals: {
+    provider: "metals",
+    short: "Gold",
+    name: "Gold and silver",
+    icon: "stock",
+    view: "list",
+    source: "Futures prices from Yahoo Finance's public charts, a few minutes delayed. Jewellers' and local prices include tax and making charges, so they're higher.",
+    every: 5 * 60_000,
+    fields: [
+      { key: "currency", label: "Currency", placeholder: "USD" },
+      { key: "unit", label: "Per gram or ounce", placeholder: "gram" },
+    ],
+    demo: {
+      headline: "$132.40",
+      caption: "Gold per gram",
+      items: [
+        { title: "Gold", detail: "+0.62%", value: "$132.40", url: null },
+        { title: "Silver", detail: "-0.31%", value: "$1.62", url: null },
+      ],
+    },
+  },
+  notion: {
+    provider: "notion",
+    short: "Notion",
+    name: "Notion pages",
+    icon: "notion",
+    view: "list",
+    keyHint: "An internal integration token from notion.so/my-integrations. Then share pages with it: ••• → Connections.",
+    every: 5 * 60_000,
+    demo: { headline: "Launch plan", caption: "Last edited in Notion", items: [{ title: "Launch plan", detail: "", value: "2026-12-28", url: null }] },
+  },
+
   plausible: {
     provider: "plausible",
     short: "Plausible",
@@ -662,6 +741,7 @@ export const DEFS: Record<string, ServiceDef> = {
     icon: "resend",
     view: "value",
     keyHint: "A Resend API key with full access (a sending-only key can't list emails).",
+    tileLine: true,
     every: 5 * 60_000,
     demo: { headline: "1.2K", caption: "Resend emails sent this week", lines: [["Delivered", "1,184 (98%)"]] },
   },
@@ -739,6 +819,7 @@ export const DEFS: Record<string, ServiceDef> = {
     icon: "github",
     view: "value",
     keyHint: "A classic GitHub token with the repo and notifications scopes.",
+    tileLine: true,
     every: 10 * 60_000,
     demo: { headline: "★ 1.2K", caption: "You on GitHub", lines: [["Notifications", "5"], ["Open pull requests", "3"]] },
   },
@@ -750,6 +831,7 @@ export const DEFS: Record<string, ServiceDef> = {
     view: "value",
     source: "Public profile data from LeetCode. Only the username is sent.",
     fields: [{ key: "user", label: "LeetCode username", placeholder: "username" }],
+    tileLine: true,
     every: 30 * 60_000,
     demo: { headline: "412", caption: "Problems solved", lines: [["Easy", "180"], ["Medium", "190"], ["Hard", "42"]] },
   },
@@ -973,7 +1055,9 @@ export function AiLimitsTile({ instance, preview }: WidgetProps<LimitsConfig>) {
           return (
             <span key={slot} className="mrow" title={res[slot]?.error ?? ""}>
               <ServiceIcon service={PLANS[p]?.icon ?? p} label={PLANS[p]?.short ?? p} size={13} />
+              {instance.size === "l" && <small>{PLANS[p]?.short ?? p}</small>}
               {instance.size !== "s" && <MeterBar m={m ?? { label: "", percent: 0, resets_at: null }} thin />}
+              {instance.size === "l" && <em>{untilShort(m?.resets_at ?? null)}</em>}
               <b>{m ? `${Math.round(m.percent)}%` : "–"}</b>
             </span>
           );

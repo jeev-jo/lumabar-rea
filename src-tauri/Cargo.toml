@@ -1,6 +1,6 @@
 [package]
 name = "luma-ai-bar"
-version = "0.2.7"
+version = "0.2.8"
 description = "A dock for Windows 11"
 authors = ["you"]
 edition = "2024"
@@ -24,6 +24,7 @@ serde_json = "1"
 # Reads Windows' notification list (a copy of it) for the WhatsApp widget.
 rusqlite = { version = "0.32", features = ["bundled"] }
 windows = { version = "0.61", features = [
+  "Devices_Enumeration",
   "Devices_Radios",
   "Foundation",
   "Foundation_Collections",
@@ -38,6 +39,7 @@ windows = { version = "0.61", features = [
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Media_Multimedia",
   "Win32_NetworkManagement_IpHelper",
   "Win32_NetworkManagement_Ndis",
   "Win32_Networking_WinSock",
@@ -45,6 +47,7 @@ windows = { version = "0.61", features = [
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_DataExchange",
   "Win32_System_Diagnostics_Debug",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_LibraryLoader",
@@ -52,6 +55,7 @@ windows = { version = "0.61", features = [
   "Win32_System_Performance",
   "Win32_System_ProcessStatus",
   "Win32_System_Registry",
+  "Win32_System_Shutdown",
   "Win32_System_SystemInformation",
   "Win32_System_Variant",
   "Win32_UI_Accessibility",
@@ -59,9 +63,12 @@ windows = { version = "0.61", features = [
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# The list type some Windows calls take (already used by `windows` itself).
+windows-collections = "0.2"
 tauri-plugin-global-shortcut = "2"
 png = "0.18"
 base64 = "0.22"

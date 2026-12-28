@@ -77,6 +77,7 @@ const ICONS = {
   theme: I("M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z"),
   hide: I("M3 3l18 18M10.6 6.1A9.9 9.9 0 0 1 12 6c5 0 9 6 9 6a17 17 0 0 1-2.6 3.2M6.6 6.6A17 17 0 0 0 3 12s4 6 9 6a9 9 0 0 0 3.4-.7"),
   desktop: I("M3 5h18v14H3zM17 5v14"),
+  tray: I("M5 15l7-7 7 7"),
   start: I("M5 12h14M13 6l6 6-6 6"),
   hover: I("M9 4v10l2.5-2.5L14 17l2-1-2.5-5H17Z"),
   grid: I("M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM15 13v6M12 16h6"),
@@ -272,6 +273,9 @@ export default function SettingsPage() {
               </Row>
               <Row icon={ICONS.desktop} title="Show desktop button" hint="A thin button at the far end of the dock, like the Windows taskbar's.">
                 <Toggle label="Show desktop button" checked={settings.peek_button !== false} onChange={(peek_button) => set({ peek_button })} />
+              </Row>
+              <Row icon={ICONS.tray} title="Tray icons button" hint="The ^ button beside the clock. It opens the icons of apps running in the background, like OneDrive or a VPN.">
+                <Toggle label="Tray icons button" checked={settings.tray_button !== false} onChange={(tray_button) => set({ tray_button })} />
               </Row>
             </Group>
             <Group title="Startup">

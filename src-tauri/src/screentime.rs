@@ -46,6 +46,12 @@ fn today() -> (String, usize) {
     (format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay), t.wHour as usize)
 }
 
+/// Local date and time for a file name: "2026-12-28 14.05.09".
+pub(crate) fn stamp() -> String {
+    let t = unsafe { GetLocalTime() };
+    format!("{:04}-{:02}-{:02} {:02}.{:02}.{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
+}
+
 fn file(date: &str) -> PathBuf {
     taskbar::data_dir().join("screentime").join(format!("{date}.json"))
 }

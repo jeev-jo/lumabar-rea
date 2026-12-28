@@ -99,11 +99,15 @@ pub struct Settings {
     pub glance: bool,
     /// The thin Show desktop button at the far end, as on the Windows taskbar.
     pub peek_button: bool,
+    /// The ^ button that opens other apps' tray icons.
+    pub tray_button: bool,
     /// What to do about new versions: "notify", "auto" (install) or "off".
     pub updates: String,
     /// Whether "Start with Windows" has been switched on by default yet. Done
     /// once, on the installed app's first run; after that it's the user's call.
     pub autostart_defaulted: bool,
+    /// Icons the user picked for apps: app key -> picture, .ico or program.
+    pub app_icons: std::collections::HashMap<String, String>,
 }
 
 impl Default for Settings {
@@ -119,8 +123,10 @@ impl Default for Settings {
             widgets: Vec::new(),
             glance: true,
             peek_button: true,
+            tray_button: true,
             updates: "notify".into(),
             autostart_defaulted: false,
+            app_icons: Default::default(),
         }
     }
 }
@@ -213,6 +219,7 @@ pub struct Patch {
     style: Option<Style>,
     glance: Option<bool>,
     peek_button: Option<bool>,
+    tray_button: Option<bool>,
     updates: Option<String>,
     /// `Some("")` means "primary display".
     display: Option<String>,
@@ -243,6 +250,9 @@ pub fn update_settings(app: AppHandle, patch: Patch) -> Settings {
         if let Some(v) = patch.peek_button {
             s.peek_button = v;
         }
+        if let Some(v) = patch.tray_button {
+            s.tray_button = v;
+        }
         if let Some(v) = patch.updates.filter(|v| ["notify", "auto", "off"].contains(&v.as_str())) {
             s.updates = v;
         }
@@ -252,6 +262,9 @@ pub fn update_settings(app: AppHandle, patch: Patch) -> Settings {
     });
     if s.taskbar_mode != before.taskbar_mode {
         apply_taskbar_mode(s.taskbar_mode);
+    }
+    if s.tray_button != before.tray_button {
+        crate::trayicons::set_enabled(&app, s.tray_button);
     }
     if s.style != before.style {
         apply_style(&app, s.style);

@@ -459,3 +459,117 @@ body,
     text-shadow: 0 1px 2px rgba(255, 255, 255, 0.6);
   }
 }
+
+/* ---- app icons: crisp, evenly sized, lifted a touch off the bar ---- */
+
+.app img {
+  object-fit: contain;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.28));
+}
+
+.app:active img,
+.app:active .fallback {
+  transform: scale(0.94);
+}
+
+/* ---- tray icons: the ^ button and its panel ---- */
+
+.sys.tray-button {
+  min-width: 26px;
+  padding: 0 6px;
+  opacity: 0.8;
+}
+
+.sys.tray-button:hover {
+  opacity: 1;
+}
+
+.tray-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 2px;
+  margin: 0 -8px;
+}
+
+.panel .tray-icon {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  height: 72px;
+  min-width: 0;
+  padding: 9px 3px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.panel .tray-icon:hover {
+  background: var(--hover);
+}
+
+.panel .tray-icon:active {
+  background: var(--active);
+}
+
+.panel .tray-icon:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.tray-icon img,
+.tray-letter {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+
+/* A faint edge, so an icon with white parts still shows on a light panel. */
+.tray-icon img {
+  filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.55));
+}
+
+/* A white symbol on a light panel, or a black one on a dark panel. */
+.tray-icon img.tray-invert {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+.tray-letter {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: var(--fallback);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tray-name {
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  overflow: hidden;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tray-none,
+.tray-error {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.tray-none {
+  opacity: 0.7;
+}
+
+.tray-error {
+  color: var(--critical);
+}

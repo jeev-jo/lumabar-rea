@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { AppButton, useApps } from "./apps";
 import { Clock, StartButton } from "./system";
+import { TrayButton } from "./tray";
 import { type Edge, updateSettings, useSettings } from "./settings";
 import { DockWidgets } from "./widgets/DockWidgets";
 import { sideOf } from "./widgets/shared";
@@ -111,6 +112,11 @@ export default function App() {
           checked: settings.peek_button !== false,
           action: () => updateSettings({ peek_button: settings.peek_button === false }).catch(console.error),
         }),
+        await CheckMenuItem.new({
+          text: "Tray icons button",
+          checked: settings.tray_button !== false,
+          action: () => updateSettings({ tray_button: settings.tray_button === false }).catch(console.error),
+        }),
         await PredefinedMenuItem.new({ item: "Separator" }),
         await modeItem("hide", "Windows taskbar: auto-hide"),
         await modeItem("complete", "Windows taskbar: hide completely"),
@@ -132,7 +138,7 @@ export default function App() {
 
   // Drag the bar towards the other screen edge and let go: it snaps there.
   function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || (e.target as HTMLElement).closest("button, .app")) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button, .app, .widget")) return;
     dragStartY.current = e.screenY;
     e.currentTarget.setPointerCapture(e.pointerId);
   }
@@ -199,6 +205,7 @@ export default function App() {
             {updates.installing ? (updates.percent == null ? "Updating" : `${updates.percent}%`) : "Update"}
           </button>
         )}
+        {settings?.tray_button !== false && <TrayButton edge={edge} />}
         <Clock now={now} />
         {settings?.peek_button !== false && (
           // Like the Windows taskbar: a sliver at the far end that shows the desktop.

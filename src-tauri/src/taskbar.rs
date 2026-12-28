@@ -22,7 +22,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
-use windows::core::{w, BOOL};
+use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
 use windows::Win32::System::Threading::{
     OpenProcess, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE,
@@ -31,8 +31,10 @@ use windows::Win32::UI::Shell::{
     SHAppBarMessage, ABM_GETSTATE, ABM_SETSTATE, ABS_AUTOHIDE, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowW, GetClassNameW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNA,
+    EnumWindows, GetClassNameW, IsWindowVisible, ShowWindow, SW_HIDE, SW_SHOWNA,
 };
+
+use crate::trayicons;
 
 pub const WATCHDOG_FLAG: &str = "--taskbar-watchdog";
 /// Starts the watchdog and exits at once, so the watchdog is an orphan that
@@ -72,7 +74,7 @@ fn state_file() -> PathBuf {
 fn appbar_data() -> APPBARDATA {
     APPBARDATA {
         cbSize: std::mem::size_of::<APPBARDATA>() as u32,
-        hWnd: unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.unwrap_or(HWND::default()),
+        hWnd: trayicons::real_taskbar().unwrap_or_default(),
         ..Default::default()
     }
 }
@@ -88,13 +90,14 @@ fn set_flags(flags: u32) {
     unsafe { SHAppBarMessage(ABM_SETSTATE, &mut abd) };
 }
 
+/// One of Explorer's taskbars (and not the dock's stand-in for reading tray icons).
 pub fn is_taskbar_class(hwnd: HWND) -> bool {
     let mut buf = [0u16; 64];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) }.max(0) as usize;
     matches!(
         String::from_utf16_lossy(&buf[..n]).as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-    )
+    ) && !trayicons::is_ours(hwnd)
 }
 
 unsafe extern "system" fn collect_taskbar(hwnd: HWND, l: LPARAM) -> BOOL {

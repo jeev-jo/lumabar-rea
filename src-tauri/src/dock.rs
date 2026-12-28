@@ -123,6 +123,9 @@ pub fn current_edge() -> Edge {
 fn register() {
     let mut s = STATE.lock().unwrap();
     let mut abd = appbar_data(&s);
+    // Other programs can announce a new taskbar too; registering twice is refused,
+    // so let go of any earlier registration first.
+    unsafe { SHAppBarMessage(ABM_REMOVE, &mut abd) };
     let ok = unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } != 0;
     s.registered = ok;
     if !ok {

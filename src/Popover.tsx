@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useSettings } from "./settings";
 import { byKind } from "./widgets/registry";
+import { TRAY_ID, TrayPanel } from "./tray";
 import "./widgets/widgets.css";
 
 /** The widget popover: the expanded view of whichever widget was clicked. */
@@ -23,8 +24,8 @@ export default function Popover() {
 
   const instance = settings?.widgets.find((w) => w.id === id);
   const kind = instance && byKind(instance.kind);
-  if (!instance || !kind) return null;
-  const Panel = kind.Panel;
+  const Panel = kind?.Panel;
+  if (id !== TRAY_ID && !Panel) return null;
   // Keyed by id so switching widgets starts the panel fresh.
   return (
     <div
@@ -32,7 +33,7 @@ export default function Popover() {
       onMouseEnter={() => invoke("popover_hover", { source: "popover", inside: true })}
       onMouseLeave={() => invoke("popover_hover", { source: "popover", inside: false })}
     >
-      <Panel key={instance.id} instance={instance} />
+      {id === TRAY_ID ? <TrayPanel /> : Panel && instance && <Panel key={instance.id} instance={instance} />}
     </div>
   );
 }

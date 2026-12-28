@@ -10,26 +10,28 @@ Built with [Tauri 2](https://tauri.app) (Rust + WebView2) and React. It's an ind
 
 **Taskbar**
 - Pinned apps (imported from your Windows taskbar the first time), running apps, and a dot per open window.
+- Your own icon for any app (right-click, *Change icon*), run as administrator, and open file location.
 - Live window previews on hover, right-click menus, and a pulsing tile for apps that want attention.
 - Start button, a clock, and the Windows taskbar hidden while the dock runs: auto-hide, completely hidden, or left alone.
+- Tray icons: the **^** button beside the clock opens the icons of apps running in the background (OneDrive, a VPN, antivirus). Left-, right- and double-click work as they do on the Windows taskbar.
 - Bottom or top of the screen, on any display, in three sizes.
 
 **Widgets**, on the left or right of the apps, in three sizes. Rest the pointer on one to glance at its details, or click to keep them open.
 
-110 widgets in 13 groups:
+119 widgets in 13 groups:
 
 | | |
 |---|---|
 | **AI** | Claude, ChatGPT (via Codex CLI) and Gemini CLI plan limits, AI limits side by side, GLM Coding Plan, OpenCode, Claude API and OpenAI spend, DeepSeek, OpenRouter and Kimi balances |
-| **System** | CPU, memory and network, top CPU and memory apps, temperature, brightness, four battery looks, Wi-Fi, Bluetooth, hotspot and airplane mode, keyboard language, light or dark, notifications, on-screen keyboard, show desktop, day, month and year progress |
-| **Media** | Now playing (four looks), speakers, microphone, wallpaper (with *Next background* for Windows Spotlight and slideshows) |
+| **System** | CPU, memory and network, top CPU and memory apps, temperature, brightness, four battery looks, power (lock, sleep, restart, shut down), VPN, batteries of Bluetooth devices, Wi-Fi, Bluetooth, hotspot and airplane mode, keyboard language, light or dark, notifications, on-screen keyboard, show desktop, day, month and year progress |
+| **Media** | Now playing (four looks), speakers, microphone, sound recorder, wallpaper (with *Next background* for Windows Spotlight and slideshows) |
 | **Clocks** | Clock, flip clock, segment clock, analog, world clocks, world time, date, day number, today, clock and weather, 7 days |
-| **Weather** | Weather, details, today and forecast, status, hourly, sunrise and sunset |
-| **Productivity** | WhatsApp (messages waiting, from Windows' notifications), screen time (synced with Windows' own record), day timeline, to-do, notes, pomodoro, timer, stopwatch, calendar (iCal address), currency, progress |
+| **Weather** | Weather, details, today and forecast, status, hourly, sunrise and sunset, UV and air quality |
+| **Productivity** | WhatsApp (messages waiting, from Windows' notifications), screen time (synced with Windows' own record), day timeline, break reminders, Notion, to-do, notes, pomodoro, timer, stopwatch, calendar (iCal address), currency, progress |
 | **Apps & Files** | Apps, recently opened, search, commands, screenshot, storage, Recycle Bin |
-| **Online & Mail** | Wallpaper gallery, mail (IMAP with an app password), GitHub activity, notifications and overview, LeetCode |
+| **Online & Mail** | Wallpaper gallery, mail (IMAP with an app password), GitHub activity, notifications and overview, LeetCode, Home Assistant |
 | **Finance** | Total revenue, plus Stripe, Polar, Dodo Payments, Shopify, Lemon Squeezy, Paddle and Gumroad, each as a number or a chart |
-| **Stocks** | Stock, watchlist, crypto |
+| **Stocks** | Stock, watchlist, gold and silver, crypto |
 | **Analytics, Developer, Social** | Plausible, Dub; Resend, Linear, Supabase; X, YouTube, Instagram |
 
 <p>

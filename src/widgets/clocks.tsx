@@ -62,7 +62,8 @@ export function ClockTile({ instance }: WidgetProps<ClockConfig>) {
   );
 }
 
-function MonthGrid({ now }: { now: number }) {
+/** This month; days in `marks` (Date.toDateString) get a dot. */
+export function MonthGrid({ now, marks }: { now: number; marks?: Set<string> }) {
   const d = new Date(now);
   const first = new Date(d.getFullYear(), d.getMonth(), 1);
   const lead = (first.getDay() + 6) % 7; // Monday first
@@ -79,7 +80,7 @@ function MonthGrid({ now }: { now: number }) {
         <span key={`b${i}`} />
       ))}
       {Array.from({ length: days }, (_, i) => (
-        <span key={i} className={i + 1 === d.getDate() ? "today" : ""}>
+        <span key={i} className={`${i + 1 === d.getDate() ? "today" : ""}${marks?.has(new Date(d.getFullYear(), d.getMonth(), i + 1).toDateString()) ? " marked" : ""}`}>
           {i + 1}
         </span>
       ))}

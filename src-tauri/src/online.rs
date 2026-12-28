@@ -35,6 +35,8 @@ const PROVIDERS: &[(&str, bool)] = &[
     ("watchlist", false),
     ("crypto", false),
     ("currency", false),
+    ("metals", false),
+    ("notion", true),
     ("plausible", true),
     ("dub", true),
     ("resend", true),
@@ -78,6 +80,8 @@ pub fn fetch(provider: &str, key: Option<&str>, cfg: &Value) -> Result<Reading, 
         "watchlist" => watchlist(cfg),
         "crypto" => crypto(cfg),
         "currency" => currency(cfg),
+        "metals" => metals(cfg),
+        "notion" => notion(key),
         "plausible" => plausible(key, cfg),
         "dub" => dub(key),
         "resend" => resend(key),
@@ -918,6 +922,70 @@ fn watchlist(cfg: &Value) -> Result<Reading, String> {
         items,
         ..Default::default()
     })
+}
+
+/// Gold and silver futures (COMEX), per gram or troy ounce, in any currency.
+fn metals(cfg: &Value) -> Result<Reading, String> {
+    let cur = if s(cfg, "currency").is_empty() { "USD".to_string() } else { s(cfg, "currency").to_ascii_uppercase() };
+    let gram = !s(cfg, "unit").to_lowercase().starts_with('o');
+    let fx = if cur == "USD" { 1.0 } else { quote(&format!("USD{cur}=X"))?.price };
+    let scale = fx / if gram { 31.103_476_8 } else { 1.0 };
+    let (gold, silver) = (quote("GC=F")?, quote("SI=F")?);
+    let item = |name: &str, q: &Quote| Item {
+        title: name.into(),
+        detail: signed(pct_change(q.price, q.prev)),
+        value: amount(q.price * scale, &cur),
+        url: None,
+    };
+    Ok(Reading {
+        headline: amount(gold.price * scale, &cur),
+        caption: format!("Gold per {}", if gram { "gram" } else { "ounce" }),
+        lines: vec![("Gold to silver".into(), format!("{:.1} to 1", gold.price / silver.price.max(0.01)))],
+        items: vec![item("Gold", &gold), item("Silver", &silver)],
+        series: gold.closes.iter().map(|v| v * scale).collect(),
+        currency: Some(cur),
+        ..Default::default()
+    })
+}
+
+/// The pages edited most recently among those shared with the integration.
+fn notion(key: &str) -> Result<Reading, String> {
+    let body = json_of(
+        agent()
+            .post("https://api.notion.com/v1/search")
+            .set("Authorization", &format!("Bearer {key}"))
+            .set("Notion-Version", "2022-06-28")
+            .send_json(json!({
+                "page_size": 10,
+                "filter": { "property": "object", "value": "page" },
+                "sort": { "direction": "descending", "timestamp": "last_edited_time" }
+            })),
+        "Notion",
+    )?;
+    let items: Vec<Item> = body["results"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| {
+            // A page's title is whichever property has the type "title".
+            let title: String = p["properties"]
+                .as_object()
+                .and_then(|m| m.values().find(|v| v["type"] == "title"))
+                .and_then(|t| t["title"].as_array())
+                .map(|a| a.iter().filter_map(|x| x["plain_text"].as_str()).collect())
+                .unwrap_or_default();
+            Item {
+                title: if title.is_empty() { "Untitled".into() } else { title },
+                detail: String::new(),
+                value: p["last_edited_time"].as_str().unwrap_or("").chars().take(10).collect(),
+                url: p["url"].as_str().map(String::from),
+            }
+        })
+        .collect();
+    if items.is_empty() {
+        return Err("Notion shared no pages. Open a page, then ••• → Connections, and add your integration.".into());
+    }
+    Ok(Reading { headline: items[0].title.clone(), caption: "Last edited in Notion".into(), items, ..Default::default() })
 }
 
 /// Binance public market data: 24-hour ticker and hourly closes.
@@ -2037,6 +2105,8 @@ mod tests {
             ("crypto", json!({"symbol": "ETH"})),
             ("currency", json!({"from": "USD", "to": "INR", "amount": 10})),
             ("leetcode", json!({"user": "lee215"})),
+            ("metals", json!({"currency": "INR"})),
+            ("metals", json!({"unit": "ounce"})),
         ] {
             match fetch(p, None, &cfg) {
                 Ok(r) => println!("{p}: {} | {} | {} points | {} items", r.headline, r.caption, r.series.len(), r.items.len()),

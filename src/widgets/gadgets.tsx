@@ -149,11 +149,12 @@ const DEMO_DRIVES: Drive[] = [{ letter: "C:", label: "Windows", total: 512e9, fr
 const used = (d: Drive) => Math.round(((d.total - d.free) / d.total) * 100);
 const level = (p: number) => (p >= 90 ? "critical" : p >= 75 ? "warning" : "ok");
 
-export function Ring({ percent, size = 24 }: { percent: number; size?: number }) {
+/** `of`: a high load is a warning, a low charge is, and time passing never is. */
+export function Ring({ percent, size = 24, of = "load" }: { percent: number; size?: number; of?: "load" | "charge" | "time" }) {
   const r = (size - 4) / 2;
   const c = 2 * Math.PI * r;
   return (
-    <svg className={`ring ${level(percent)}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+    <svg className={`ring ${of === "time" ? "ok" : of === "charge" ? (percent <= 20 ? "critical" : "ok") : level(percent)}`} width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
       <circle cx={size / 2} cy={size / 2} r={r} className="track" />
       <circle
         cx={size / 2}
@@ -458,7 +459,7 @@ export function ProgressTile({ instance }: WidgetProps) {
   }
   return (
     <div className={`w-progress ${instance.size}`} title={`${Math.floor(p.day * 100)}% of today has passed`}>
-      <Ring percent={p.day * 100} />
+      <Ring percent={p.day * 100} of="time" />
       {instance.size === "s" ? (
         <b>{Math.floor(p.day * 100)}%</b>
       ) : (

@@ -60,7 +60,9 @@ const SUBCLASS_ID: usize = 0x4C41_4222;
 const WINEVENT_SKIPOWNPROCESS: u32 = 0x0002;
 /// `HSHELL_FLASH` = `HSHELL_REDRAW | HSHELL_HIGHBIT`: a window is asking for attention.
 const HSHELL_FLASH: usize = 0x8006;
-const ICON_SIZE: i32 = 64;
+/// Icons are drawn at up to 34 px, grow on hover, and screens scale up to
+/// 200% and more, so ask for plenty.
+const ICON_SIZE: i32 = 128;
 
 // ---------------------------------------------------------------------------
 // Data sent to the UI
@@ -92,8 +94,10 @@ pub struct AppEntry {
     pub pinned: bool,
     /// What to open to start the app (shortcut or exe).
     pub launch: String,
-    /// What to ask the shell for an icon (shortcut or exe).
+    /// What to ask the shell for an icon (shortcut or exe), or the picture the
+    /// user picked for it.
     pub icon: String,
+    pub custom_icon: bool,
     pub windows: Vec<WindowInfo>,
     /// The app's taskbar badge: a count ("3", "9+") or "•" for a status glyph.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -711,12 +715,100 @@ pub(crate) fn app_name(key: &str, exe: &str, title: &str) -> String {
 
 /// Render the shell's icon for a file as a PNG data URL.
 fn icon_data_url(path: &str) -> Option<String> {
-    image_data_url(path, ICON_SIZE, true)
+    // A picture picked as an icon is shown itself, not as its file type's icon.
+    let ext = Path::new(path).extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let picture = ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&ext.as_str());
+    // A Store app's exe can't be read; ask for the app by its ID instead
+    // (Top apps and Screen time only know the exe).
+    if let Some(id) = package_app_id(path) {
+        if let Some(icon) = sharpest_icon(&format!("{APPS_FOLDER}{id}")) {
+            return Some(icon);
+        }
+    }
+    if picture { image_data_url(path, ICON_SIZE, false) } else { sharpest_icon(path) }
+}
+
+/// The large icon, unless the app has none: Windows then shows the small one
+/// lost in the middle of a big, faintly framed square. That looks nothing like
+/// the half-size icon, which Windows draws properly, so use that one instead.
+fn sharpest_icon(path: &str) -> Option<String> {
+    let half = shell_pixels(path, ICON_SIZE / 2, true);
+    let full = shell_pixels(path, ICON_SIZE, true);
+    let (px, w, h) = match (full, half) {
+        (Some(f), Some(h)) if same_picture(&f, &h) => f,
+        (_, Some(h)) => h,
+        (f, None) => f?,
+    };
+    let (mut px, w, h) = crop_empty_edges(px, w, h);
+    encode_png(&mut px, w, h)
+}
+
+type Pixels = (Vec<u8>, u32, u32);
+
+/// Is `big` the same drawing as `small`, at twice the size?
+fn same_picture(big: &Pixels, small: &Pixels) -> bool {
+    let (w, h) = (small.1, small.2);
+    if big.1 != w * 2 || big.2 != h * 2 {
+        return false;
+    }
+    let mut different = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let at = |px: &[u8], w: u32, x: u32, y: u32, c: u32| px[((y * w + x) * 4 + c) as usize] as i32;
+            let off = (0..4).any(|c| {
+                let sum: i32 = [(0, 0), (1, 0), (0, 1), (1, 1)].iter().map(|(i, j)| at(&big.0, big.1, x * 2 + i, y * 2 + j, c)).sum();
+                (sum / 4 - at(&small.0, w, x, y, c)).abs() > 70
+            });
+            different += off as u32;
+        }
+    }
+    different * 5 < w * h
+}
+
+/// Some icons come back small in the middle (or a corner) of an empty square:
+/// apps with only a 48 px icon, and Store logos with wide margins. Crop to
+/// what's drawn, so every app looks the same size on the dock.
+fn crop_empty_edges(px: Vec<u8>, w: u32, h: u32) -> (Vec<u8>, u32, u32) {
+    let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0u32, 0u32);
+    for (i, p) in px.chunks_exact(4).enumerate() {
+        if p[3] > 20 {
+            let (x, y) = (i as u32 % w, i as u32 / w);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    if x0 > x1 {
+        return (px, w, h); // nothing drawn, or no transparency information
+    }
+    let (bw, bh) = (x1 - x0 + 1, y1 - y0 + 1);
+    let longest = bw.max(bh);
+    if longest * 100 >= w.max(h) * 78 {
+        return (px, w, h);
+    }
+    // A square around the drawing with a little room, even past the edges.
+    let side = longest + longest / 12;
+    let (ox, oy) = (x0 as i32 - (side - bw) as i32 / 2, y0 as i32 - (side - bh) as i32 / 2);
+    let mut out = vec![0u8; (side * side * 4) as usize];
+    for y in 0..side as i32 {
+        for x in 0..side as i32 {
+            let (sx, sy) = (ox + x, oy + y);
+            if sx >= 0 && sy >= 0 && sx < w as i32 && sy < h as i32 {
+                let (from, to) = (((sy as u32 * w + sx as u32) * 4) as usize, ((y as u32 * side + x as u32) * 4) as usize);
+                out[to..to + 4].copy_from_slice(&px[from..from + 4]);
+            }
+        }
+    }
+    (out, side, side)
 }
 
 /// The shell's picture of a file as a PNG data URL: its icon, or (for images)
 /// a thumbnail of the picture itself.
 pub(crate) fn image_data_url(path: &str, size: i32, icon_only: bool) -> Option<String> {
+    let (mut px, w, h) = shell_pixels(path, size, icon_only)?;
+    encode_png(&mut px, w, h)
+}
+
+/// The same as raw BGRA pixels, top row first.
+fn shell_pixels(path: &str, size: i32, icon_only: bool) -> Option<Pixels> {
     com_init();
     unsafe {
         let factory: IShellItemImageFactory =
@@ -761,12 +853,12 @@ pub(crate) fn image_data_url(path: &str, size: i32, icon_only: bool) -> Option<S
         if rows == 0 || w <= 0 || h <= 0 {
             return None;
         }
-        encode_png(&mut px, w as u32, h as u32)
+        Some((px, w as u32, h as u32))
     }
 }
 
 /// BGRA (possibly premultiplied) → straight RGBA PNG data URL.
-fn encode_png(px: &mut [u8], w: u32, h: u32) -> Option<String> {
+pub(crate) fn encode_png(px: &mut [u8], w: u32, h: u32) -> Option<String> {
     let has_alpha = px.chunks_exact(4).any(|p| p[3] != 0);
     let premultiplied = has_alpha
         && px
@@ -884,6 +976,7 @@ fn snapshot() -> Vec<AppEntry> {
             pinned,
             launch,
             icon,
+            custom_icon: false,
             badge,
             active: windows.iter().any(|w| w.hwnd as isize == fg),
             attention: windows.iter().any(|w| w.attention),
@@ -924,6 +1017,14 @@ fn snapshot() -> Vec<AppEntry> {
         out.push(entry(key, name, false, first.exe.clone(), first.exe.clone()));
     }
     drop(order);
+
+    let picked = settings::get().app_icons;
+    for e in &mut out {
+        if let Some(p) = picked.get(&e.key).filter(|p| Path::new(p).is_file()) {
+            e.icon = p.clone();
+            e.custom_icon = true;
+        }
+    }
 
     with_set(&KNOWN, |k| {
         k.clear();
@@ -1036,9 +1137,102 @@ pub async fn app_icon(path: String) -> Option<String> {
     if let Some(cached) = with_map(&ICONS, |m| m.get(&path).cloned()) {
         return cached;
     }
-    let icon = icon_data_url(&path);
-    with_map(&ICONS, |m| m.insert(path, icon.clone()));
+    // The shell can be too busy to answer, above all while Windows is still
+    // starting. Try a few times, and only remember a failure for a while.
+    static FAILED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+    if with_map(&FAILED, |m| m.get(&path).is_some_and(|t| t.elapsed() < Duration::from_secs(20))) {
+        return None;
+    }
+    let mut icon = icon_data_url(&path);
+    for wait in [150, 600] {
+        if icon.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(wait));
+        icon = icon_data_url(&path);
+    }
+    if icon.is_some() {
+        with_map(&ICONS, |m| m.insert(path, icon.clone()));
+    } else {
+        with_map(&FAILED, |m| m.insert(path, Instant::now()));
+    }
     icon
+}
+
+/// "Change icon…": pick a picture, an .ico, or a program whose icon to use.
+#[tauri::command]
+pub async fn app_icon_pick(key: String) -> Result<(), String> {
+    let picked = tauri::async_runtime::spawn_blocking(pick_icon_file).await.map_err(|e| e.to_string())?;
+    let Some(path) = picked else { return Ok(()) };
+    // The same file may have been edited since it was last drawn.
+    with_map(&ICONS, |m| m.remove(&path));
+    settings::update(|s| {
+        s.app_icons.insert(key, path);
+    });
+    notify();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn app_icon_reset(key: String) {
+    settings::update(|s| {
+        s.app_icons.remove(&key);
+    });
+    notify();
+}
+
+fn pick_icon_file() -> Option<String> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    com_init();
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetTitle(w!("Choose an icon")).ok()?;
+        dialog
+            .SetFileTypes(&[COMDLG_FILTERSPEC {
+                pszName: w!("Pictures, icons and programs"),
+                pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.ico;*.exe;*.lnk"),
+            }])
+            .ok()?;
+        dialog.Show(None).ok()?; // an error here means Cancel
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as *const c_void));
+        path
+    }
+}
+
+/// The program behind a dock button, for "Open file location" and "Run as
+/// administrator". Store apps have none that can be used this way.
+fn program_of(app: &AppEntry) -> Option<String> {
+    let launch = app.launch.to_lowercase();
+    if app.key.starts_with(PKG) || app.key.starts_with(WEB) || launch.starts_with("shell:") {
+        return None;
+    }
+    let path = if launch.ends_with(".lnk") { lnk_target(&app.launch)? } else { app.launch.clone() };
+    Path::new(&path).is_file().then_some(path)
+}
+
+#[tauri::command]
+pub async fn app_open_location(key: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let path = program_of(&find(&key)?).ok_or("Windows keeps this app's files private.")?;
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{path}\""))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// Windows asks for permission itself (the UAC prompt).
+#[tauri::command]
+pub async fn app_run_admin(key: String) -> Result<(), String> {
+    let path = program_of(&find(&key)?).ok_or("Windows doesn't let Store apps run as administrator.")?;
+    com_init();
+    unsafe {
+        ShellExecuteW(None, w!("runas"), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
+    Ok(())
 }
 
 /// Left click: open, focus, minimize, or cycle through the app's windows.
@@ -1243,6 +1437,57 @@ pub fn init(app: &AppHandle, window: &WebviewWindow) -> tauri::Result<()> {
 #[cfg(test)]
 mod badge_tests {
     use super::*;
+
+    /// Draws every icon listed in $LUMA_ICON_LIST (one path a line) into an
+    /// HTML sheet beside it, to look over by eye.
+    #[test]
+    #[ignore]
+    fn live_icon_sheet() {
+        let list = std::env::var("LUMA_ICON_LIST").expect("set LUMA_ICON_LIST");
+        let text = std::fs::read_to_string(&list).unwrap();
+        let mut html = String::from("<meta charset=utf-8><style>body{background:#26262b;color:#ddd;font:11px sans-serif;display:grid;grid-template-columns:repeat(12,1fr);gap:8px}div{text-align:center;overflow:hidden}img{width:56px;height:56px;outline:1px dotted #555}</style>");
+        for path in text.trim_start_matches('\u{feff}').lines().filter(|l| !l.trim().is_empty()) {
+            let icon = icon_data_url(path.trim());
+            let name = path.rsplit('\\').next().unwrap_or(path);
+            if icon.is_none() {
+                println!("NO ICON {path}");
+            }
+            html += &format!("<div>{}<br>{}</div>", icon.map(|i| format!("<img src='{i}'>")).unwrap_or("<b>none</b>".into()), &name.chars().take(26).collect::<String>());
+        }
+        std::fs::write(Path::new(&list).with_file_name("index.html"), html).unwrap();
+    }
+
+    #[test]
+    fn framed_small_icons_are_spotted() {
+        let solid = |n: u32| (vec![200u8; (n * n * 4) as usize], n, n);
+        assert!(same_picture(&solid(128), &solid(64)));
+        // The large one is mostly empty: not the same drawing.
+        let mut framed = (vec![0u8; 128 * 128 * 4], 128, 128);
+        for y in 48..80 {
+            for x in 48..80 {
+                framed.0[((y * 128 + x) * 4) as usize..][..4].fill(200);
+            }
+        }
+        assert!(!same_picture(&framed, &solid(64)));
+        assert!(!same_picture(&solid(48), &solid(64)));
+    }
+
+    #[test]
+    fn small_icons_are_cropped() {
+        // A 20x20 block in the middle of 128x128 fills its new square.
+        let mut px = vec![0u8; 128 * 128 * 4];
+        for y in 54..74 {
+            for x in 54..74 {
+                px[(y * 128 + x) * 4 + 3] = 255;
+            }
+        }
+        let (out, w, h) = crop_empty_edges(px, 128, 128);
+        assert_eq!((w, h, out.len()), (21, 21, 21 * 21 * 4));
+        assert_eq!(out.chunks_exact(4).filter(|p| p[3] == 255).count(), 400);
+        // A full-size icon, and one with no transparency at all, are left alone.
+        assert_eq!(crop_empty_edges(vec![255; 64 * 64 * 4], 64, 64).1, 64);
+        assert_eq!(crop_empty_edges(vec![0; 64 * 64 * 4], 64, 64).1, 64);
+    }
 
     #[test]
     fn counts_in_titles() {

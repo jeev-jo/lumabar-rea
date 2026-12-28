@@ -7,6 +7,7 @@ mod extras;
 mod online;
 mod glass;
 mod preview;
+mod quick;
 mod secrets;
 mod screentime;
 mod settings;
@@ -15,6 +16,7 @@ mod weather;
 mod widgets;
 mod system;
 mod taskbar;
+mod trayicons;
 
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -123,6 +125,7 @@ pub fn run() {
             system::init(app.handle());
             screentime::init();
             widgets::init(app.handle());
+            trayicons::set_enabled(app.handle(), settings::get().tray_button);
 
             // Dev-only test hook: LUMA_DEBUG_SETTINGS=1 opens the settings window at start.
             #[cfg(debug_assertions)]
@@ -202,6 +205,23 @@ pub fn run() {
             settings::open_settings,
             apps::apps_snapshot,
             apps::app_icon,
+            apps::app_icon_pick,
+            apps::app_icon_reset,
+            apps::app_open_location,
+            apps::app_run_admin,
+            quick::power_action,
+            quick::open_windows_settings,
+            quick::vpn_active,
+            quick::vpn_profiles,
+            quick::vpn_set,
+            quick::device_batteries,
+            quick::recorder_state,
+            quick::recorder_start,
+            quick::recorder_stop,
+            quick::recorder_folder,
+            quick::air_quality,
+            quick::home_states,
+            quick::home_toggle,
             gadgets::top_apps,
             gadgets::drives,
             gadgets::open_drive,
@@ -227,6 +247,8 @@ pub fn run() {
             preview::preview_layout,
             preview::preview_hover,
             preview::preview_hide,
+            trayicons::tray_icons,
+            trayicons::tray_click,
             system::system_status,
             system::open_flyout,
             system::volume_step,
@@ -290,6 +312,7 @@ pub fn run() {
         .expect("error while building luma-ai-bar")
         .run(|_app, event| {
             if let RunEvent::Exit = event {
+                trayicons::stop();
                 dock::shutdown();
                 taskbar::restore();
             }

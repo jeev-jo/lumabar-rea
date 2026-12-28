@@ -3,7 +3,11 @@ import { invoke } from "@tauri-apps/api/core";
 import { updateConfig, useTick, useWidgetData, type WidgetProps } from "./shared";
 
 type Phase = "focus" | "break";
-type Data = { phase: Phase; running: boolean; endsAt: number | null; remaining: number; rounds: number };
+type Data = { phase: Phase; running: boolean; endsAt: number | null; remaining: number; rounds: number; day?: string };
+
+const today = () => new Date().toDateString();
+/** Focus rounds finished today (older counts belong to another day). */
+const roundsToday = (d: Data) => (d.day === today() ? d.rounds : 0);
 export type PomodoroConfig = { focus?: number; break?: number };
 
 const minutes = (cfg: PomodoroConfig, phase: Phase) => (phase === "focus" ? (cfg.focus ?? 25) : (cfg.break ?? 5));
@@ -51,7 +55,8 @@ export function PomodoroTile({ instance, preview }: WidgetProps<PomodoroConfig>)
       running: true,
       endsAt: Date.now() + minutes(cfg, next) * 60_000,
       remaining: minutes(cfg, next) * 60_000,
-      rounds: data.phase === "focus" ? data.rounds + 1 : data.rounds,
+      rounds: roundsToday(data) + (data.phase === "focus" ? 1 : 0),
+      day: today(),
     });
   }, [ms <= 0, data.running]);
 
@@ -60,7 +65,37 @@ export function PomodoroTile({ instance, preview }: WidgetProps<PomodoroConfig>)
     <div className={`w-pomodoro ${instance.size}${data.running ? " running" : ""}`}>
       {instance.size !== "s" && <Ring fraction={1 - ms / total} phase={data.phase} />}
       <b>{mmss(ms)}</b>
-      {instance.size === "l" && <span className="phase">{data.phase === "focus" ? "Focus" : "Break"}</span>}
+      {instance.size === "l" && (
+        <>
+          <span className="phase">{data.phase === "focus" ? "Focus" : "Break"}</span>
+          <button
+            className="glyph go"
+            aria-label={data.running ? "Pause" : "Start"}
+            title={data.running ? "Pause" : "Start"}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (preview) return;
+              save(data.running ? { ...data, running: false, endsAt: null, remaining: ms } : { ...data, running: true, endsAt: Date.now() + data.remaining });
+            }}
+          >
+            {data.running ? "\uE769" : "\uE768"}
+          </button>
+          <button
+            className="glyph go"
+            aria-label={data.phase === "focus" ? "Skip to the break" : "Skip to focus"}
+            title={data.phase === "focus" ? "Skip to the break" : "Skip to focus"}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (preview) return;
+              const next: Phase = data.phase === "focus" ? "break" : "focus";
+              const len = minutes(cfg, next) * 60_000;
+              save({ ...data, phase: next, remaining: len, endsAt: data.running ? Date.now() + len : null });
+            }}
+          >
+            {"\uE893"}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -79,7 +114,7 @@ export function PomodoroPanel({ instance }: WidgetProps<PomodoroConfig>) {
     <div className="panel w-pomodoro-panel">
       <h3>
         {data.phase === "focus" ? "Focus" : "Break"}
-        <span className="now">{data.rounds} rounds today</span>
+        <span className="now">{roundsToday(data)} round{roundsToday(data) === 1 ? "" : "s"} today</span>
       </h3>
       <div className="big">{mmss(ms)}</div>
       <div className="buttons">

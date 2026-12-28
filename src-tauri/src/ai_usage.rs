@@ -924,6 +924,8 @@ fn icon_domain(service: &str) -> Option<&'static str> {
     Some(match service {
         "stripe" => "stripe.com",
         "whatsapp" => "www.whatsapp.com",
+        "notion" => "www.notion.com",
+        "homeassistant" => "www.home-assistant.io",
         "polar" => "polar.sh",
         "dodo" => "dodopayments.com",
         "shopify" => "www.shopify.com",

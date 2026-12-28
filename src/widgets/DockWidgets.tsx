@@ -98,8 +98,17 @@ export function DockWidgets({
         if (!kind) return null;
         const Tile = kind.Tile;
         return (
-          <button
+          // Not a <button>: many tiles have buttons of their own inside.
+          <div
             key={w.id}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                e.currentTarget.click();
+              }
+            }}
             className={`widget size-${w.size} kind-${w.kind}${over === w.id ? " drop-before" : ""}`}
             draggable={edit}
             title={edit ? `${kind.name} — drag to move, across the apps to switch sides` : undefined}
@@ -156,7 +165,7 @@ export function DockWidgets({
                 {""}
               </span>
             )}
-          </button>
+          </div>
         );
       })}
       {edit && widgets.length === 0 && <div className="drop-slot">Drop here</div>}

@@ -99,7 +99,7 @@ export function WeatherTile({ instance, preview }: WidgetProps<WeatherConfig>) {
       {instance.size !== "s" && (
         <span className="where">
           <b>{preview ? "Your city" : cfg.place!.name}</b>
-          {instance.size === "l" && today && (
+          {today && (
             <small>
               {deg(today.max)} / {deg(today.min)}
             </small>

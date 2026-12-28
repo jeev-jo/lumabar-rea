@@ -16,6 +16,8 @@ export type AppEntry = {
   pinned: boolean;
   launch: string;
   icon: string;
+  /** The user picked this icon ("Change icon…"). */
+  custom_icon?: boolean;
   windows: WindowInfo[];
   /** Taskbar badge the app set: a count ("3", "9+") or "•". */
   badge?: string;
@@ -41,14 +43,26 @@ function useIcon(path: string) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    let p = iconCache.get(path);
-    if (!p) {
-      p = invoke<string | null>("app_icon", { path }).catch(() => null);
-      iconCache.set(path, p);
-    }
-    p.then((s) => live && setSrc(s));
+    let retry: number | undefined;
+    setSrc(null);
+    const load = () => {
+      let p = iconCache.get(path);
+      if (!p) {
+        p = invoke<string | null>("app_icon", { path }).catch(() => null);
+        iconCache.set(path, p);
+      }
+      p.then((s) => {
+        // No icon yet (Windows may still be starting): forget it and ask again.
+        if (!s) iconCache.delete(path);
+        if (!live) return;
+        if (s) setSrc(s);
+        else retry = window.setTimeout(load, 25_000);
+      });
+    };
+    load();
     return () => {
       live = false;
+      window.clearTimeout(retry);
     };
   }, [path]);
   return src;
@@ -101,7 +115,19 @@ async function showAppMenu(app: AppEntry) {
       action: () => invoke(app.pinned ? "app_unpin" : "app_pin", { key: app.key }),
     }),
   );
+  // Store and web apps have no program file that can be opened or elevated.
+  const desktop = !/^(pkg|web|store):/.test(app.key);
+  items.push(await PredefinedMenuItem.new({ item: "Separator" }));
+  if (desktop) {
+    items.push(
+      await MenuItem.new({ text: "Run as administrator", action: () => invoke("app_run_admin", { key: app.key }).catch(console.error) }),
+      await MenuItem.new({ text: "Open file location", action: () => invoke("app_open_location", { key: app.key }).catch(console.error) }),
+    );
+  }
+  items.push(await MenuItem.new({ text: "Change icon…", action: () => invoke("app_icon_pick", { key: app.key }).catch(console.error) }));
+  if (app.custom_icon) items.push(await MenuItem.new({ text: "Use the original icon", action: () => invoke("app_icon_reset", { key: app.key }) }));
   if (app.windows.length) {
+    items.push(await PredefinedMenuItem.new({ item: "Separator" }));
     items.push(
       await MenuItem.new({
         text: app.windows.length === 1 ? "Close window" : `Close all ${app.windows.length} windows`,

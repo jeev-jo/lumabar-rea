@@ -2028,7 +2028,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luma-ai-bar"
-version = "0.2.7"
+version = "0.2.8"
 dependencies = [
  "base64 0.22.1",
  "native-tls",
@@ -2043,6 +2043,7 @@ dependencies = [
  "tauri-plugin-updater",
  "ureq",
  "windows 0.61.3",
+ "windows-collections 0.2.0",
 ]
 
 [[package]]
