@@ -139,6 +139,14 @@ pub fn preview_show(app: AppHandle, key: String, anchor_x: f64) -> Result<(), St
     place(&app, anchor_x, count, None)
 }
 
+/// Width in physical px of a popup for `count` windows. With more than fit on the display
+/// (`mw` wide) the cards share what there is; the page lets them shrink.
+fn popup_width(count: usize, scale: f64, mw: i32) -> i32 {
+    let n = count as f64;
+    let w = ((n * CARD_W + (n - 1.0) * GAP + 2.0 * PAD) * scale).round() as i32;
+    w.min(mw - 16)
+}
+
 /// Left edge of a popup `w` wide centred on `anchor`, kept on the display (`mx`, `mw`)
 /// and, if given, under the pointer.
 fn left_edge(anchor: i32, w: i32, mx: i32, mw: i32, pointer: Option<i32>) -> i32 {
@@ -163,8 +171,7 @@ fn place(app: &AppHandle, anchor_x: f64, count: usize, pointer: Option<i32>) -> 
         .ok_or("no monitor")?;
     let (mx, mw) = (monitor.position().x, monitor.size().width as i32);
 
-    let n = count as f64;
-    let w = ((n * CARD_W + (n - 1.0) * GAP + 2.0 * PAD) * scale).round() as i32;
+    let w = popup_width(count, scale, mw);
     let h = ((CARD_H + 2.0 * PAD) * scale).round() as i32;
     let anchor = dock_pos.x + (anchor_x * scale).round() as i32;
     let x = left_edge(anchor, w, mx, mw, pointer);
@@ -288,7 +295,14 @@ pub fn preview_hide(app: AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::left_edge;
+    use super::{left_edge, popup_width};
+
+    #[test]
+    fn many_windows_fit_on_the_display() {
+        assert_eq!(popup_width(1, 1.0, 1920), 252);
+        assert_eq!(popup_width(2, 1.25, 1920), 615);
+        assert_eq!(popup_width(12, 1.25, 1920), 1904);
+    }
 
     #[test]
     fn popup_stays_put_and_under_the_pointer() {

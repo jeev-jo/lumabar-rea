@@ -25,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
     RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, WM_TIMER,
     WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
-    HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -95,7 +95,11 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
         let _ = SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
         SetTimer(Some(hwnd), FULLSCREEN_TIMER, 500, None);
     }
-    let _ = APP.set(window.app_handle().clone());
+    let app = window.app_handle().clone();
+    let _ = CLOSE_POPUPS.set(Box::new(move || {
+        preview::hide(&app);
+        widgets::popover_hide_now(&app);
+    }));
     apply_position();
     Ok(())
 }
@@ -104,7 +108,8 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
 // Fullscreen apps
 // ---------------------------------------------------------------------------
 
-static APP: OnceLock<AppHandle> = OnceLock::new();
+/// Closes the dock's popups. A callback, so the tests don't pull in Tauri.
+static CLOSE_POPUPS: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 /// The fullscreen window the dock is behind, or 0.
 static COVER: AtomicIsize = AtomicIsize::new(0);
 /// What Windows last said about a fullscreen app on our display.
@@ -215,21 +220,36 @@ pub fn check_fullscreen() {
     let current = COVER.load(Ordering::SeqCst);
     let cover = find_cover(&look(hwnd, state.registered), front, SHELL_SAYS.load(Ordering::SeqCst), current);
     COVER.store(cover, Ordering::SeqCst);
-    if (cover != 0) == (current != 0) {
-        return;
-    }
-    if cover != 0 {
-        if let Some(app) = APP.get() {
-            preview::hide(app);
-            widgets::popover_hide_now(app);
+    if cover != 0 && current == 0 {
+        if let Some(close) = CLOSE_POPUPS.get() {
+            close();
         }
     }
-    let _ = unsafe { SetWindowPos(hwnd, Some(level()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+    // Not only when it changes: also puts right whatever else moved the dock.
+    if is_topmost(hwnd) == (cover != 0) {
+        set_level(hwnd);
+    }
 }
 
-/// Above everything, or below everything while an app is fullscreen.
-fn level() -> HWND {
-    if is_covered() { HWND_BOTTOM } else { HWND_TOPMOST }
+fn is_topmost(hwnd: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 }
+}
+
+/// Put the dock above everything, or below everything while an app is fullscreen.
+fn set_level(hwnd: HWND) {
+    let go = |to: HWND| unsafe {
+        let _ = SetWindowPos(hwnd, Some(to), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    };
+    if is_covered() {
+        go(HWND_BOTTOM);
+        return;
+    }
+    // Once it has been at the bottom, Windows ignores a plain request to be on top (and
+    // reports success); it has to be made an ordinary window first.
+    if !is_topmost(hwnd) {
+        go(HWND_NOTOPMOST);
+    }
+    go(HWND_TOPMOST);
 }
 
 /// Ask Windows 11 to round the window's corners (and clip any backdrop to them).
@@ -332,13 +352,14 @@ fn apply_position() {
         let bar_w = ((state.bar_width * dpi as f64 / 96.0).round() as i32).clamp(120, (right - left - 16).max(120));
         let _ = SetWindowPos(
             hwnd,
-            Some(level()),
+            None,
             left + (right - left - bar_w) / 2,
             top + (bottom - top - bar_h) / 2,
             bar_w,
             bar_h,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
         );
+        set_level(hwnd);
     }
 }
 
@@ -483,6 +504,44 @@ mod tests {
         assert!(found, "the fullscreen window was seen");
         let after = look(at, true);
         assert!(!after.iter().any(|s| s.pid == pid));
+    }
+
+    /// The same against the installed dock's own window, twice: it goes behind and comes
+    /// back. `cargo test live_dock_returns -- --ignored --nocapture`, with a dock running.
+    #[test]
+    #[ignore]
+    fn live_dock_returns() {
+        use windows::Win32::UI::WindowsAndMessaging::FindWindowW;
+        let dock = unsafe { FindWindowW(w!("Tauri Window"), w!("luma-ai-bar")) }.expect("a running dock");
+        {
+            let mut s = STATE.lock().unwrap();
+            s.hwnd = dock.0 as isize;
+            s.registered = true;
+        }
+        let run = |ms: u64, until: bool| {
+            for t in 0..ms / 100 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                check_fullscreen();
+                if is_topmost(dock) == until {
+                    return Some(t * 100);
+                }
+            }
+            None
+        };
+        check_fullscreen();
+        assert!(is_topmost(dock), "on top to begin with");
+        SHELL_SAYS.store(true, Ordering::SeqCst); // a background test can't be the front app
+        for _ in 0..2 {
+            let form = "Add-Type -A System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Luma test'; $f.FormBorderStyle='None'; $f.Opacity=0.01; $f.StartPosition='Manual'; $f.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.TopMost=$true; $t=New-Object Windows.Forms.Timer; $t.Interval=2500; $t.add_Tick({$f.Close()}); $t.Start(); [void]$f.ShowDialog()";
+            let mut child = std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", form]).spawn().unwrap();
+            let down = run(8000, false);
+            let _ = child.wait();
+            let up = run(3000, true);
+            println!("went behind: {down:?} ms, back on top after it closed: {up:?} ms");
+            assert!(down.is_some() && up.is_some());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(is_topmost(dock), "and stays there");
     }
 
     fn taskbar_window() -> HWND {

@@ -26,9 +26,10 @@ body,
 }
 
 .card {
-  width: 232px;
+  /* 232px wide, less when many windows have to share the display. */
+  flex: 0 1 232px;
+  min-width: 0;
   height: 176px;
-  flex: none;
   box-sizing: border-box;
   padding: 6px;
   display: flex;
