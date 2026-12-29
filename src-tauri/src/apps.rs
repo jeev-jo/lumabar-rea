@@ -213,7 +213,7 @@ pub(crate) fn process_exe(pid: u32) -> Option<String> {
 }
 
 /// Would the Windows taskbar show a button for this window? (The Alt-Tab rules.)
-fn is_taskbar_window(hwnd: HWND, own_pid: u32) -> bool {
+pub(crate) fn is_taskbar_window(hwnd: HWND, own_pid: u32) -> bool {
     unsafe {
         if !IsWindowVisible(hwnd).as_bool() {
             return false;

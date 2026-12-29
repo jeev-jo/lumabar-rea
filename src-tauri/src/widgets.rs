@@ -355,6 +355,24 @@ pub fn popover_hover(app: AppHandle, source: String, inside: bool) {
     });
 }
 
+/// The dock was clicked, other than on something that opens the popover. The dock never
+/// takes focus, so Windows doesn't count that as a click outside: close the popover, and
+/// any tray icon's menu, ourselves.
+#[tauri::command]
+pub fn dock_pressed(app: AppHandle) {
+    if popover_hwnd(&app).is_some_and(|h| unsafe { IsWindowVisible(h).as_bool() }) {
+        popover_hide_now(&app);
+    }
+    if crate::trayicons::menu_may_be_open() {
+        if let Some(h) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
+            // A menu closes when its app is no longer in front.
+            unsafe {
+                let _ = SetForegroundWindow(HWND(h.0 as _));
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn popover_hide(app: AppHandle) {
     popover_hide_now(&app);

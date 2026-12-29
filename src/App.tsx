@@ -156,7 +156,14 @@ export default function App() {
   }
 
   return (
-    <div className={`strip edge-${edge}`} onContextMenu={onContextMenu}>
+    <div
+      className={`strip edge-${edge}`}
+      onContextMenu={onContextMenu}
+      onPointerDownCapture={(e) => {
+        // Widgets and the ^ button open or close the panel by themselves.
+        if (!(e.target as HTMLElement).closest(".widget, .tray-button")) invoke("dock_pressed").catch(console.error);
+      }}
+    >
       <div
         ref={barRef}
         className={`bar${dragging ? " dragging" : ""}${editing ? " editing" : ""}`}

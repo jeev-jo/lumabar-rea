@@ -13,7 +13,7 @@
 //!   Explorer never finds another taskbar in its place.
 //! - The window carries a property, so our own taskbar code can tell it from the real one.
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -676,6 +676,17 @@ fn click_params(version: u32, uid: u32, event: u32, at: POINT) -> (usize, isize)
     }
 }
 
+/// The app whose icon was clicked last, until the dock is clicked again.
+static LAST_CLICKED: AtomicU32 = AtomicU32::new(0);
+
+/// Is the app in front the one whose icon was just clicked, showing a menu or flyout
+/// rather than an ordinary window? Answers once per click on an icon.
+pub fn menu_may_be_open() -> bool {
+    let pid = LAST_CLICKED.swap(0, Ordering::SeqCst);
+    let front = unsafe { GetForegroundWindow() };
+    pid != 0 && apps::window_pid(front) == pid && !apps::is_taskbar_window(front, std::process::id())
+}
+
 /// Click an icon as if it were on the Windows taskbar.
 #[tauri::command]
 pub fn tray_click(id: u64, button: String) -> Result<(), String> {
@@ -694,7 +705,9 @@ pub fn tray_click(id: u64, button: String) -> Result<(), String> {
         let mut at = POINT::default();
         let _ = GetCursorPos(&mut at);
         // Let the app bring its window or menu to the front.
-        let _ = AllowSetForegroundWindow(apps::window_pid(hwnd));
+        let pid = apps::window_pid(hwnd);
+        let _ = AllowSetForegroundWindow(pid);
+        LAST_CLICKED.store(pid, Ordering::SeqCst);
         for &(event, newer) in click_events(&button) {
             if newer && icon.version < 3 {
                 continue;

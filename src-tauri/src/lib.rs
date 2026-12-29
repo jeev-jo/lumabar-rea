@@ -275,6 +275,7 @@ pub fn run() {
             widgets::play_alert,
             widgets::popover_toggle,
             widgets::popover_hide,
+            widgets::dock_pressed,
             widgets::popover_glance,
             widgets::popover_hover,
             widgets::open_widget_picker,

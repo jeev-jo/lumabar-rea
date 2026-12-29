@@ -60,6 +60,13 @@ function useTrayIcons() {
   return icons;
 }
 
+/** Show a small icon pixel for pixel, as the taskbar does: stretching it makes it soft. */
+function fitImage(img: HTMLImageElement) {
+  const size = Math.min(18, img.naturalWidth / window.devicePixelRatio);
+  const gap = (22 - size) / 2;
+  Object.assign(img.style, { width: `${size}px`, height: `${size}px`, margin: `${gap}px` });
+}
+
 export function TrayPanel() {
   const icons = useTrayIcons();
   const [error, setError] = useState("");
@@ -101,7 +108,7 @@ export function TrayPanel() {
             }}
           >
             {i.image ? (
-              <img src={i.image} alt="" draggable={false} className={i.tone === paper ? "tray-invert" : undefined} />
+              <img src={i.image} alt="" draggable={false} onLoad={(e) => fitImage(e.currentTarget)} className={i.tone === paper ? "tray-invert" : undefined} />
             ) : (
               <span className="tray-letter">{i.name.slice(0, 1).toUpperCase()}</span>
             )}
