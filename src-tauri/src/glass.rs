@@ -5,24 +5,31 @@
 //! by 2, and returns the raw pixels. If nothing changed since the last frame it
 //! returns only a header, so an idle desktop costs a small copy and a hash.
 //!
-//! While liquid glass is on, the dock window is excluded from screen capture,
-//! so it never captures (and refracts) itself. That also hides it from
-//! screenshots and screen sharing, so it is only done in this style.
+//! The dock must not be in that picture, or it would refract itself. A `Lens` leaves it
+//! out while it stays in everybody else's screenshots. Where that doesn't work, the dock
+//! is excluded from all screen capture instead.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Mutex, OnceLock};
+use std::time::Duration;
 
 use tauri::ipc::Response;
 use tauri::{AppHandle, Manager};
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     SetStretchBltMode, StretchBlt, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, COLORONCOLOR, DIB_RGB_COLORS,
     HGDIOBJ, SRCCOPY,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, GetMessageW, PeekMessageW, PostThreadMessageW, MSG, PM_NOREMOVE, WM_APP,
     GetSystemMetrics, GetWindowRect, SetWindowDisplayAffinity, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
 };
+
+use crate::dock;
+use crate::lens::Lens;
 
 /// Physical px of screen around the bar that the rim can pull light from.
 const MARGIN: i32 = 24;
@@ -31,8 +38,63 @@ const SCALE: i32 = 2;
 
 static LAST_HASH: Mutex<u64> = Mutex::new(0);
 
+/// Pictures the lens failed to take in a row. A few are normal (locked screen).
+static MISSES: AtomicU32 = AtomicU32::new(0);
+const GIVE_UP: u32 = 20;
+
+type Picture = Option<(i32, i32, Vec<u8>)>;
+struct Request {
+    skip: isize,
+    area: RECT,
+    reply: mpsc::Sender<Picture>,
+}
+
+/// The lens's own thread, which has to handle window messages between pictures.
+fn lens_thread() -> &'static (u32, Mutex<mpsc::Sender<Request>>) {
+    static THREAD: OnceLock<(u32, Mutex<mpsc::Sender<Request>>)> = OnceLock::new();
+    THREAD.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Request>();
+        let (id_tx, id_rx) = mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            let mut msg = MSG::default();
+            // Makes the message queue, so that nothing posted from here on is lost.
+            let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+            let _ = id_tx.send(GetCurrentThreadId());
+            let mut lens: Option<Lens> = None;
+            while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                DispatchMessageW(&msg);
+                while let Ok(r) = rx.try_recv() {
+                    if lens.is_none() {
+                        lens = Lens::new(HWND(r.skip as _)).ok();
+                    }
+                    let picture = lens.as_mut().and_then(|l| l.capture(r.area, SCALE));
+                    if picture.is_none() {
+                        lens = None; // start afresh next time
+                    }
+                    let _ = r.reply.send(picture);
+                }
+            }
+        });
+        (id_rx.recv().unwrap_or(0), Mutex::new(tx))
+    })
+}
+
+fn through_lens(skip: HWND, area: RECT) -> Picture {
+    let (id, tx) = lens_thread();
+    let (reply, answer) = mpsc::channel();
+    tx.lock().unwrap().send(Request { skip: skip.0 as isize, area, reply }).ok()?;
+    unsafe { PostThreadMessageW(*id, WM_APP, WPARAM(0), LPARAM(0)).ok()? };
+    answer.recv_timeout(Duration::from_secs(1)).ok()?
+}
+
+/// Called when the style changes: every style starts out visible to screen capture.
+pub fn reset(app: &AppHandle) {
+    MISSES.store(0, Ordering::SeqCst);
+    set_excluded(app, false);
+}
+
 /// Exclude (or stop excluding) the dock from screen capture.
-pub fn set_excluded(app: &AppHandle, on: bool) {
+fn set_excluded(app: &AppHandle, on: bool) {
     let Some(w) = app.get_webview_window("main") else { return };
     let Ok(h) = w.hwnd() else { return };
     let affinity = if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE };
@@ -67,6 +129,10 @@ pub async fn glass_frame(app: AppHandle, force: bool) -> Response {
     let Some(w) = app.get_webview_window("main") else { return header_only(0) };
     let Ok(h) = w.hwnd() else { return header_only(0) };
     let hwnd = HWND(h.0 as _);
+    // Nobody sees the dock behind a fullscreen app; leave the computer to that.
+    if dock::is_covered() {
+        return header_only(0);
+    }
 
     let mut bar = RECT::default();
     if unsafe { GetWindowRect(hwnd, &mut bar) }.is_err() {
@@ -91,7 +157,22 @@ pub async fn glass_frame(app: AppHandle, force: bool) -> Response {
     }
     let (dw, dh) = ((cw / SCALE).max(1), (ch / SCALE).max(1));
 
-    let pixels = unsafe {
+    let picture = through_lens(hwnd, RECT { left, top, right, bottom }).filter(|p| (p.0, p.1) == (dw, dh));
+    let pixels = if let Some((_, _, px)) = picture {
+        if MISSES.swap(0, Ordering::SeqCst) >= GIVE_UP {
+            set_excluded(&app, false);
+        }
+        px
+    } else {
+        let misses = MISSES.fetch_add(1, Ordering::SeqCst) + 1;
+        if misses < GIVE_UP {
+            return header_only(0);
+        }
+        if misses == GIVE_UP {
+            eprintln!("[glass] no lens on this PC: hiding the dock from screen capture");
+            set_excluded(&app, true);
+        }
+        unsafe {
         let screen = GetDC(None);
         let mem = CreateCompatibleDC(Some(screen));
         let bi = BITMAPINFO {
@@ -123,6 +204,7 @@ pub async fn glass_frame(app: AppHandle, force: bool) -> Response {
         let _ = DeleteDC(mem);
         ReleaseDC(None, screen);
         copy
+        }
     };
 
     let hash = fnv(&pixels);
@@ -147,4 +229,25 @@ pub async fn glass_frame(app: AppHandle, force: bool) -> Response {
     }
     out.extend_from_slice(&pixels);
     Response::new(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `cargo test live_glass -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_glass() {
+        let skip = crate::trayicons::real_taskbar().unwrap();
+        let area = RECT { left: 100, top: 100, right: 1500, bottom: 200 };
+        let end = std::time::Instant::now() + Duration::from_secs(3);
+        let mut n = 0;
+        while std::time::Instant::now() < end {
+            let (w, h, px) = through_lens(skip, area).expect("a picture");
+            assert_eq!((w, h, px.len()), (700, 50, 700 * 50 * 4));
+            n += 1;
+        }
+        println!("{} pictures a second", n / 3);
+    }
 }

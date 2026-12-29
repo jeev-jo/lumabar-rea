@@ -6,6 +6,7 @@ mod gadgets;
 mod extras;
 mod online;
 mod glass;
+mod lens;
 mod preview;
 mod quick;
 mod secrets;

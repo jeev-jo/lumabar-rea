@@ -39,14 +39,14 @@ export default function Preview() {
     invoke<string | null>("app_icon", { path: data.icon }).then(setIcon).catch(() => setIcon(null));
   }, [data?.icon]);
 
-  // After every render, tell Rust where each live thumbnail goes.
+  // After every render, tell Rust how many cards there are and where each live thumbnail goes.
   useLayoutEffect(() => {
     if (!data || !root.current) return;
     const rects = Array.from(root.current.querySelectorAll<HTMLElement>(".thumb[data-live]")).map((el) => {
       const r = el.getBoundingClientRect();
       return { hwnd: Number(el.dataset.hwnd), x: r.left, y: r.top, w: r.width, h: r.height };
     });
-    invoke("preview_layout", { rects }).catch(console.error);
+    invoke("preview_layout", { count: data.windows.length, rects }).catch(console.error);
   }, [data]);
 
   if (!data) return null;

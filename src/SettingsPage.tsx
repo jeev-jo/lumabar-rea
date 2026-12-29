@@ -234,7 +234,7 @@ export default function SettingsPage() {
                 title="Material"
                 hint={
                   settings.style === "liquid"
-                    ? "Liquid glass bends what moves behind the dock. While it's on, the dock doesn't appear in screenshots or screen sharing."
+                    ? "Liquid glass bends what moves behind the dock."
                     : settings.style === "glass"
                       ? "Glass lets the desktop show through, blurred."
                       : "A plain, opaque bar."

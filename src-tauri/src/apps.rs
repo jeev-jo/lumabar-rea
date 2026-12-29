@@ -177,7 +177,7 @@ pub(crate) fn window_pid(hwnd: HWND) -> u32 {
     pid
 }
 
-fn class_name(hwnd: HWND) -> String {
+pub(crate) fn class_name(hwnd: HWND) -> String {
     let mut buf = [0u16; 128];
     let n = unsafe { GetClassNameW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..n.max(0) as usize])
@@ -1348,6 +1348,7 @@ unsafe extern "system" fn win_event(
     let relevant = match event {
         EVENT_SYSTEM_FOREGROUND => {
             with_set(&ATTENTION, |a| a.remove(&h));
+            crate::dock::check_fullscreen();
             true
         }
         EVENT_OBJECT_DESTROY => {

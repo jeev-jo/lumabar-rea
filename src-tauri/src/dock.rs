@@ -1,29 +1,38 @@
 //! The dock window: a borderless strip on the top or bottom screen edge,
 //! registered with Windows as an AppBar so maximized windows stop at its edge.
+//!
+//! Behind fullscreen apps: Windows tells AppBars when an app goes fullscreen, but not
+//! reliably, and it counts the screenshot overlay too. So that message, a change of the
+//! front window and a slow timer all lead to `check_fullscreen`, which looks for itself.
 
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, WebviewWindow};
-use windows::core::w;
+use tauri::{AppHandle, Manager, WebviewWindow};
+use windows::core::{w, BOOL};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DwmGetWindowAttribute, DwmSetWindowAttribute, DWMWA_CLOAKED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Shell::{
     DefSubclassProc, SHAppBarMessage, SetWindowSubclass, ABE_BOTTOM, ABE_TOP, ABM_NEW,
     ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, ABN_FULLSCREENAPP, ABN_POSCHANGED, APPBARDATA,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, RegisterWindowMessageW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+    EnumWindows, GetForegroundWindow, GetWindowLongPtrW, GetWindowRect, IsIconic, IsWindowVisible, IsZoomed,
+    RegisterWindowMessageW, SetTimer, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, WM_TIMER,
+    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT,
     HWND_BOTTOM, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
     WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-use crate::{settings, taskbar};
+use crate::{apps, preview, settings, taskbar, widgets};
 
 const SUBCLASS_ID: usize = 0x4C41_4221;
+const FULLSCREEN_TIMER: usize = 0x4C41_4222;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,9 +93,143 @@ pub fn init(window: &WebviewWindow) -> tauri::Result<()> {
         register();
 
         let _ = SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, 0);
+        SetTimer(Some(hwnd), FULLSCREEN_TIMER, 500, None);
     }
+    let _ = APP.set(window.app_handle().clone());
     apply_position();
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Fullscreen apps
+// ---------------------------------------------------------------------------
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+/// The fullscreen window the dock is behind, or 0.
+static COVER: AtomicIsize = AtomicIsize::new(0);
+/// What Windows last said about a fullscreen app on our display.
+static SHELL_SAYS: AtomicBool = AtomicBool::new(false);
+
+/// Is the dock behind a fullscreen app?
+pub fn is_covered() -> bool {
+    COVER.load(Ordering::SeqCst) != 0
+}
+
+/// Things that fill the screen for a moment without being a fullscreen app: screenshot
+/// tools, and Windows' own Start, search, task switcher and lock screen.
+fn is_overlay(exe: &str, class: &str) -> bool {
+    const NOT_APPS: &[&str] = &[
+        "snippingtool.exe", "screenclippinghost.exe", "screensketch.exe", "sharex.exe", "greenshot.exe",
+        "lightshot.exe", "flameshot.exe", "snagitcapture.exe", "snagit32.exe", "picpick.exe",
+        "startmenuexperiencehost.exe", "searchhost.exe", "searchapp.exe", "shellexperiencehost.exe",
+        "lockapp.exe", "textinputhost.exe", "luma-ai-bar.exe",
+    ];
+    let name = exe.rsplit('\\').next().unwrap_or("").to_lowercase();
+    // A folder window can be fullscreen (F11); the desktop and task view are Explorer too.
+    NOT_APPS.contains(&name.as_str()) || name.starts_with("powertoys.") || (name == "explorer.exe" && class != "CabinetWClass")
+}
+
+/// A window on the dock's display, frontmost first.
+struct Seen {
+    hwnd: isize,
+    pid: u32,
+    /// Fills the display, and is an app rather than an overlay.
+    fills: bool,
+    /// An ordinary window that isn't pinned on top.
+    ordinary: bool,
+}
+
+/// The fullscreen window the dock should be behind. One counts if it is in use (`front`),
+/// if Windows says so, or if it already did (someone may be busy on another display).
+/// Any other app's window in front of it means that the user has switched away.
+fn find_cover(seen: &[Seen], front: u32, shell_says: bool, current: isize) -> isize {
+    let mut above: Vec<u32> = Vec::new();
+    for s in seen {
+        if s.fills && (s.pid == front || shell_says || s.hwnd == current) {
+            return if above.iter().all(|&p| p == s.pid) { s.hwnd } else { 0 };
+        }
+        if s.ordinary {
+            above.push(s.pid);
+        }
+    }
+    0
+}
+
+/// The windows on the same display as `dock`.
+fn look(dock: HWND, reserved: bool) -> Vec<Seen> {
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
+        BOOL(1)
+    }
+    let mut all: Vec<HWND> = Vec::new();
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe {
+        if !GetMonitorInfoW(MonitorFromWindow(dock, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() {
+            return Vec::new();
+        }
+        let _ = EnumWindows(Some(each), LPARAM(&mut all as *mut _ as isize));
+    }
+    let m = info.rcMonitor;
+    let own = std::process::id();
+    let mut out = Vec::new();
+    for h in all {
+        unsafe {
+            if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() {
+                continue;
+            }
+            let mut r = RECT::default();
+            if GetWindowRect(h, &mut r).is_err() || r.right <= m.left || r.left >= m.right || r.bottom <= m.top || r.top >= m.bottom {
+                continue;
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut core::ffi::c_void, 4);
+            let pid = apps::window_pid(h);
+            if cloaked != 0 || pid == own {
+                continue;
+            }
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE) as u32;
+            let passive = ex & WS_EX_APPWINDOW.0 == 0
+                && ex & (WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0 | WS_EX_TRANSPARENT.0) != 0;
+            let whole = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+            // Maximized windows stop at the dock, unless Windows refused us the space.
+            let maximized = !reserved && IsZoomed(h).as_bool() && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+            let fills = whole && !passive && !maximized
+                && !is_overlay(&apps::process_exe(pid).unwrap_or_default(), &apps::class_name(h));
+            let ordinary = !fills && ex & WS_EX_TOPMOST.0 == 0 && apps::is_taskbar_window(h, own);
+            if fills || ordinary {
+                out.push(Seen { hwnd: h.0 as isize, pid, fills, ordinary });
+            }
+        }
+    }
+    out
+}
+
+/// Go behind a fullscreen app, or come back. Must run on the main thread.
+pub fn check_fullscreen() {
+    let state = snapshot();
+    if state.hwnd == 0 {
+        return;
+    }
+    let hwnd = HWND(state.hwnd as _);
+    let front = apps::window_pid(unsafe { GetForegroundWindow() });
+    let current = COVER.load(Ordering::SeqCst);
+    let cover = find_cover(&look(hwnd, state.registered), front, SHELL_SAYS.load(Ordering::SeqCst), current);
+    COVER.store(cover, Ordering::SeqCst);
+    if (cover != 0) == (current != 0) {
+        return;
+    }
+    if cover != 0 {
+        if let Some(app) = APP.get() {
+            preview::hide(app);
+            widgets::popover_hide_now(app);
+        }
+    }
+    let _ = unsafe { SetWindowPos(hwnd, Some(level()), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
+}
+
+/// Above everything, or below everything while an app is fullscreen.
+fn level() -> HWND {
+    if is_covered() { HWND_BOTTOM } else { HWND_TOPMOST }
 }
 
 /// Ask Windows 11 to round the window's corners (and clip any backdrop to them).
@@ -189,7 +332,7 @@ fn apply_position() {
         let bar_w = ((state.bar_width * dpi as f64 / 96.0).round() as i32).clamp(120, (right - left - 16).max(120));
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOPMOST),
+            Some(level()),
             left + (right - left - bar_w) / 2,
             top + (bottom - top - bar_h) / 2,
             bar_w,
@@ -212,22 +355,15 @@ unsafe extern "system" fn subclass_proc(
         match wparam.0 as u32 {
             ABN_POSCHANGED => apply_position(),
             ABN_FULLSCREENAPP => {
-                // A fullscreen app covers our display: drop behind it; come back after.
-                let after = if lparam.0 != 0 { HWND_BOTTOM } else { HWND_TOPMOST };
-                let _ = unsafe {
-                    SetWindowPos(
-                        hwnd,
-                        Some(after),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                    )
-                };
+                SHELL_SAYS.store(lparam.0 != 0, Ordering::SeqCst);
+                check_fullscreen();
             }
             _ => {}
         }
+        return LRESULT(0);
+    }
+    if msg == WM_TIMER && wparam.0 == FULLSCREEN_TIMER {
+        check_fullscreen();
         return LRESULT(0);
     }
     if state.taskbar_created_msg != 0 && msg == state.taskbar_created_msg {
@@ -288,4 +424,68 @@ pub fn dock_set_bar_width(app: AppHandle, width: f64) {
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seen(hwnd: isize, pid: u32, fills: bool) -> Seen {
+        Seen { hwnd, pid, fills, ordinary: !fills }
+    }
+
+    #[test]
+    fn goes_behind_fullscreen_apps_only() {
+        let film = || seen(1, 10, true);
+        assert_eq!(find_cover(&[film(), seen(2, 20, false)], 10, false, 0), 1);
+        // Another app in front of it: the user switched away.
+        assert_eq!(find_cover(&[seen(2, 20, false), film()], 20, true, 1), 0);
+        // Its own dialog in front of it doesn't bring the dock back.
+        assert_eq!(find_cover(&[seen(3, 10, false), film()], 10, false, 1), 1);
+        // Busy on another display: stay behind.
+        assert_eq!(find_cover(&[film()], 99, false, 1), 1);
+        // Fills the screen but nobody uses it, such as a graphics driver's overlay.
+        assert_eq!(find_cover(&[film(), seen(2, 20, false)], 20, false, 0), 0);
+        assert_eq!(find_cover(&[], 10, true, 1), 0);
+    }
+
+    #[test]
+    fn screenshot_tools_are_not_fullscreen_apps() {
+        assert!(is_overlay(r"C:\Program Files\WindowsApps\x\SnippingTool\SnippingTool.exe", "a"));
+        assert!(is_overlay(r"C:\Windows\explorer.exe", "WorkerW"));
+        assert!(!is_overlay(r"C:\Windows\explorer.exe", "CabinetWClass"));
+        assert!(!is_overlay(r"C:\Games\game.exe", "UnityWndClass"));
+    }
+    /// Another program covers the screen for a few seconds with an almost invisible
+    /// window: `cargo test live_fullscreen -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_fullscreen() {
+        use windows::Win32::UI::HiDpi::{SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let at = taskbar_window();
+        let none = look(at, true);
+        println!("now: {} windows, {} fill the screen", none.len(), none.iter().filter(|s| s.fills).count());
+        let form = "Add-Type -A System.Windows.Forms; $f=New-Object Windows.Forms.Form; $f.Text='Luma test'; $f.FormBorderStyle='None'; $f.Opacity=0.01; $f.StartPosition='Manual'; $f.Bounds=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $f.TopMost=$true; $t=New-Object Windows.Forms.Timer; $t.Interval=2500; $t.add_Tick({$f.Close()}); $t.Start(); [void]$f.ShowDialog()";
+        let mut child = std::process::Command::new("powershell").args(["-NoProfile", "-STA", "-Command", form]).spawn().unwrap();
+        let pid = child.id();
+        let mut found = false;
+        for _ in 0..80 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let seen = look(at, true);
+            if let Some(s) = seen.iter().find(|s| s.pid == pid && s.fills) {
+                assert_eq!(find_cover(&seen, pid, false, 0), s.hwnd);
+                found = true;
+                break;
+            }
+        }
+        let _ = child.wait();
+        assert!(found, "the fullscreen window was seen");
+        let after = look(at, true);
+        assert!(!after.iter().any(|s| s.pid == pid));
+    }
+
+    fn taskbar_window() -> HWND {
+        crate::trayicons::real_taskbar().unwrap()
+    }
 }

@@ -185,7 +185,7 @@ pub fn apply_style(app: &AppHandle, style: Style) {
             eprintln!("[style] {label}: frosted backdrop unavailable on this Windows");
         }
     }
-    crate::glass::set_excluded(app, style == Style::Liquid);
+    crate::glass::reset(app);
     for label in ["settings", "widgets"] {
         let Some(w) = app.get_webview_window(label) else { continue };
         let result = if glass {
