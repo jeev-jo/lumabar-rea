@@ -38,9 +38,9 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow};
 use windows::Win32::UI::Shell::{
-    DefSubclassProc, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName,
+    DefSubclassProc, IShellItem, IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName,
     SetWindowSubclass, ShellExecuteW, ShellLink, SIIGBF, SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
-    SLGP_UNCPRIORITY,
+    SIGDN_NORMALDISPLAY, SLGP_UNCPRIORITY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetAncestor,
@@ -286,6 +286,8 @@ fn collect_windows() -> Vec<Win> {
             let app_id = window_prop(hwnd, AUMID);
             if let Some(id) = app_id.as_ref().filter(|id| is_web_app(id)) {
                 key = format!("{WEB}{}", id.to_lowercase());
+            } else if let Some(id) = edge_app_id(&exe, app_id.as_deref()) {
+                key = format!("{PKG}{}", id.to_lowercase());
             } else if key.ends_with("\\applicationframehost.exe") {
                 match store_app_exe(hwnd, pid) {
                     Some(real) => {
@@ -296,7 +298,7 @@ fn collect_windows() -> Vec<Win> {
                     None => key = format!("store:{title}"),
                 }
             }
-            if !key.starts_with(WEB) && !key.starts_with("store:") {
+            if !key.starts_with(WEB) && !key.starts_with(PKG) && !key.starts_with("store:") {
                 if let Some(id) = package_app_id(&exe) {
                     key = format!("{PKG}{}", id.to_lowercase());
                 }
@@ -331,6 +333,14 @@ const RELAUNCH_ICON: u32 = 3;
 /// "<Browser>._crx_<app>[.<profile>]", so the taskbar can tell them apart.
 fn is_web_app(id: &str) -> bool {
     id.contains("._crx_")
+}
+
+/// Edge installs a web app as a Windows package instead, with an app ID like a
+/// Store app's ("outlook.office.com-1F7651E4_30wfsyxqwcvjc!App"). Its windows
+/// still belong to msedge.exe; Edge's own windows have an ID with no "!".
+fn edge_app_id<'a>(exe: &str, id: Option<&'a str>) -> Option<&'a str> {
+    let edge = Path::new(exe).file_name()?.eq_ignore_ascii_case("msedge.exe");
+    id.filter(|id| edge && id.split_once('!').is_some_and(|(family, app)| family.contains('_') && !app.is_empty()))
 }
 
 fn prop_string(store: &IPropertyStore, pid: u32) -> Option<String> {
@@ -432,6 +442,38 @@ fn web_app_entry(key: &str, first: &Win) -> (String, String, String) {
 const PKG: &str = "pkg:";
 /// The shell's name for an installed app, which it can draw and open.
 const APPS_FOLDER: &str = "shell:AppsFolder\\";
+
+/// Name, launch target and icon for a running packaged app's dock button.
+fn packaged_entry(key: &str, first: &Win) -> Option<(String, String, String)> {
+    if let Some(id) = edge_app_id(&first.exe, first.app_id.as_deref()) {
+        let shell = format!("{APPS_FOLDER}{id}");
+        return Some(match shell_name(key, &shell) {
+            Some(name) => (name, shell.clone(), shell),
+            // Uninstalled while its window is still open.
+            None => (first.title.clone(), first.exe.clone(), first.exe.clone()),
+        });
+    }
+    // The shell draws the package's logo and opens the app from its ID.
+    let shell = format!("{APPS_FOLDER}{}", package_app_id(&first.exe)?);
+    Some((app_name(key, &first.exe, &first.title), shell.clone(), shell))
+}
+
+/// The name the Start menu shows for an installed app.
+fn shell_name(key: &str, shell: &str) -> Option<String> {
+    if let Some(n) = with_map(&NAMES, |m| m.get(key).cloned()) {
+        return Some(n);
+    }
+    com_init();
+    let name = unsafe {
+        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(shell), None).ok()?;
+        let text = item.GetDisplayName(SIGDN_NORMALDISPLAY).ok()?;
+        let name = text.to_string().ok();
+        CoTaskMemFree(Some(text.0 as *const c_void));
+        name.filter(|n| !n.is_empty())?
+    };
+    with_map(&NAMES, |m| m.insert(key.to_string(), name.clone()));
+    Some(name)
+}
 
 static PKG_IDS: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
 
@@ -1007,10 +1049,8 @@ fn snapshot() -> Vec<AppEntry> {
             out.push(entry(key, name, false, launch, icon));
             continue;
         }
-        if let Some(id) = key.starts_with(PKG).then(|| package_app_id(&first.exe)).flatten() {
-            // The shell draws the package's logo and opens the app from its ID.
-            let shell = format!("{APPS_FOLDER}{id}");
-            out.push(entry(key, app_name(key, &first.exe, &first.title), false, shell.clone(), shell));
+        if let Some((name, launch, icon)) = key.starts_with(PKG).then(|| packaged_entry(key, first)).flatten() {
+            out.push(entry(key, name, false, launch, icon));
             continue;
         }
         let name = app_name(key, &first.exe, &first.title);
@@ -1456,6 +1496,35 @@ mod badge_tests {
             html += &format!("<div>{}<br>{}</div>", icon.map(|i| format!("<img src='{i}'>")).unwrap_or("<b>none</b>".into()), &name.chars().take(26).collect::<String>());
         }
         std::fs::write(Path::new(&list).with_file_name("index.html"), html).unwrap();
+    }
+
+    #[test]
+    fn edge_web_apps_are_told_from_edge() {
+        let edge = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
+        let app = "outlook.office.com-1F7651E4_30wfsyxqwcvjc!App";
+        assert_eq!(edge_app_id(edge, Some(app)), Some(app));
+        assert_eq!(edge_app_id(edge, Some("MSEdge")), None);
+        assert_eq!(edge_app_id(edge, Some("MSEdge.UserData.Profile1")), None);
+        assert_eq!(edge_app_id(edge, None), None);
+        assert_eq!(edge_app_id(r"C:\apps\other.exe", Some(app)), None);
+    }
+
+    /// Lists the open browser windows as the dock would, and draws the icons of
+    /// web apps into $LUMA_ICON_OUT (an HTML file).
+    #[test]
+    #[ignore]
+    fn live_web_apps() {
+        let mut html = String::from("<body style='background:#26262b;color:#ddd;font:16px sans-serif'>");
+        for w in collect_windows().iter().filter(|w| w.exe.ends_with("msedge.exe") || w.exe.ends_with("chrome.exe")) {
+            let found = if w.key.starts_with(WEB) { Some(web_app_entry(&w.key, w)) } else { packaged_entry(&w.key, w) };
+            println!("{}\n   {found:?}", w.key);
+            if let Some((name, launch, icon)) = found {
+                let pin = Pin { name: name.clone(), path: launch };
+                assert_eq!(pin_key(&pin), w.key, "a pin must join its windows");
+                html += &format!("<p><img src='{}' width=64> {name}", icon_data_url(&icon).expect("an icon"));
+            }
+        }
+        std::fs::write(std::env::var("LUMA_ICON_OUT").unwrap(), html).unwrap();
     }
 
     #[test]
