@@ -15,7 +15,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -120,6 +120,8 @@ struct Icon {
     guid: Option<[u8; 16]>,
     callback: u32,
     version: u32,
+    /// The app was seen asking for `version`. If not, the message may have been missed.
+    version_known: bool,
     tip: String,
     hidden: bool,
     /// Its app has been told once that the icon is missing (see `should_add_again`).
@@ -168,7 +170,13 @@ fn apply(icons: &mut Vec<Icon>, n: &Notice, accepted: bool, draw: impl Fn(u32) -
     let i = &mut icons[at];
     if n.op == NIM_SETVERSION {
         i.version = n.version;
+        i.version_known = true;
         return false;
+    }
+    // Many apps fill the version in on every message, which helps if theirs was missed.
+    // (The same field can hold a time in milliseconds, so only these two count.)
+    if !i.version_known && matches!(n.version, 3 | 4) {
+        i.version = n.version;
     }
     if n.hwnd != 0 {
         i.hwnd = n.hwnd; // the same guid, from a restarted app
@@ -298,8 +306,44 @@ static WANTED: AtomicBool = AtomicBool::new(false);
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 static REAL: AtomicIsize = AtomicIsize::new(0);
-/// Apps have been asked for their icons since the window was made.
-static ASKED: AtomicBool = AtomicBool::new(false);
+static ASKING: Mutex<Asking> = Mutex::new(Asking::new());
+
+/// When to ask apps for their icons. Explorer's taskbar can come in front of us for a
+/// moment, and what apps send meanwhile is lost: an icon, or the version that decides how
+/// it is clicked. If that happens while they are answering, ask again.
+struct Asking {
+    since: Option<Instant>,
+    asked: u32,
+    last: Duration,
+    missed: bool,
+}
+
+impl Asking {
+    const ANSWERS: Duration = Duration::from_secs(3);
+    const MOST: u32 = 5;
+    /// Apps start, and Explorer moves about, mostly in the first minute.
+    const BUSY: Duration = Duration::from_secs(60);
+
+    const fn new() -> Self {
+        Asking { since: None, asked: 0, last: Duration::ZERO, missed: false }
+    }
+
+    /// Called on every tick, `now` after the window was made. True to ask now.
+    fn tick(&mut self, now: Duration, in_front: bool) -> bool {
+        let answering = self.asked > 0 && now - self.last < Self::ANSWERS;
+        if !in_front {
+            self.missed |= answering;
+            return false;
+        }
+        let ask = self.asked == 0 || (self.missed && !answering && self.asked < Self::MOST);
+        if ask {
+            self.asked += 1;
+            self.last = now;
+            self.missed = false;
+        }
+        ask
+    }
+}
 /// What to do when the list changes. A callback, so the tests don't pull in Tauri.
 static ON_CHANGE: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
@@ -401,9 +445,9 @@ fn listen() -> windows::core::Result<()> {
         // Apps with fewer rights may talk to the taskbar; let them talk to us too.
         let _ = ChangeWindowMessageFilterEx(hwnd, WM_COPYDATA, MSGFLT_ALLOW, None);
         WINDOW.store(hwnd.0 as isize, Ordering::SeqCst);
-        ASKED.store(false, Ordering::SeqCst);
+        *ASKING.lock().unwrap() = Asking { since: Some(Instant::now()), ..Asking::new() };
         keep_in_front(hwnd, real);
-        SetTimer(Some(hwnd), TICK, if cfg!(test) { 10 } else { 100 }, None);
+        SetTimer(Some(hwnd), TICK, 10, None);
         // Stopped while this was being set up.
         if !WANTED.load(Ordering::SeqCst) {
             let _ = DestroyWindow(hwnd);
@@ -553,8 +597,21 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 }
                 // Windows can take a moment to bring us forward. Asking any sooner would
                 // send the answers to Explorer.
-                if keep_in_front(hwnd, real) && !ASKED.swap(true, Ordering::SeqCst) {
+                let in_front = keep_in_front(hwnd, real);
+                let (ask, settled) = {
+                    let mut a = ASKING.lock().unwrap();
+                    let now = a.since.map_or(Duration::ZERO, |s| s.elapsed());
+                    let settled = now > Asking::BUSY && !cfg!(test);
+                    if settled {
+                        a.since = None;
+                    }
+                    (a.since.is_some() && a.tick(now, in_front), settled)
+                };
+                if ask {
                     ask_for_icons();
+                }
+                if settled {
+                    SetTimer(Some(hwnd), TICK, 100, None);
                 }
                 // Icons of apps that ended without removing them.
                 let gone = {
@@ -721,6 +778,19 @@ pub fn tray_click(id: u64, button: String) -> Result<(), String> {
                 }
             })?;
         }
+        // The app may want the newer events without our knowing. If it did nothing, send
+        // the one it would be waiting for; an app of the older kind doesn't react to it.
+        let newer = click_events(&button).iter().find(|e| e.1).map(|e| e.0);
+        if let (false, true, Some(event)) = (icon.version_known, icon.version < 3, newer) {
+            let handle = icon.hwnd;
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(400));
+                if apps::window_pid(GetForegroundWindow()) != pid {
+                    let (w, l) = click_params(4, icon.uid, event, at);
+                    let _ = PostMessageW(Some(window_of(handle)), icon.callback, WPARAM(w), LPARAM(l));
+                }
+            });
+        }
     }
     Ok(())
 }
@@ -795,6 +865,38 @@ mod tests {
     }
 
     #[test]
+    fn version_survives_a_missed_message() {
+        let pic = |_: u32| None;
+        let mut l = Vec::new();
+        let add = Notice { op: NIM_ADD, hwnd: 1, uid: 1, flags: 7, callback: 9, version: 4, ..Default::default() };
+        apply(&mut l, &add, true, pic);
+        assert_eq!((l[0].version, l[0].version_known), (4, false));
+        // What the app asks for wins over the hint, then and later.
+        apply(&mut l, &Notice { op: NIM_SETVERSION, version: 0, ..add.clone() }, true, pic);
+        apply(&mut l, &Notice { op: NIM_MODIFY, ..add.clone() }, true, pic);
+        assert_eq!((l[0].version, l[0].version_known), (0, true));
+        // A balloon's time isn't a version.
+        apply(&mut l, &Notice { uid: 2, version: 10000, ..add }, true, pic);
+        assert_eq!(l[1].version, 0);
+    }
+
+    #[test]
+    fn asks_again_when_answers_were_missed() {
+        let s = Duration::from_millis;
+        let mut a = Asking::new();
+        assert!(!a.tick(s(0), false), "not in front yet");
+        assert!(a.tick(s(10), true));
+        assert!(!a.tick(s(5000), true), "nothing missed");
+        assert!(!a.tick(s(6000), false) && !a.tick(s(6010), true), "too late to matter");
+        let mut a = Asking::new();
+        let mut asked = 0;
+        for t in (0..60_000).step_by(10) {
+            asked += a.tick(s(t), t % 1000 != 500) as u32;
+        }
+        assert_eq!(asked, Asking::MOST, "always in the way: gives up");
+    }
+
+    #[test]
     fn names_read_well() {
         assert_eq!(label("aw-qt", "ActivityWatch"), "ActivityWatch");
         assert_eq!(label("Windows Security notification icon", "Windows Security - No actions needed."), "Windows Security");
@@ -820,6 +922,22 @@ mod tests {
         }
     }
 
+    /// The visible windows of a program.
+    fn windows_of(pid: u32) -> Vec<isize> {
+        unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+            let (pid, out) = unsafe { &mut *(l.0 as *mut (u32, Vec<isize>)) };
+            if apps::window_pid(h) == *pid && unsafe { IsWindowVisible(h).as_bool() } {
+                out.push(h.0 as isize);
+            }
+            BOOL(1)
+        }
+        let mut ctx = (pid, Vec::new());
+        unsafe {
+            let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut _ as isize));
+        }
+        ctx.1
+    }
+
     /// What the apps on this PC have, and whether each can be clicked. Unlike `live_tray`
     /// it also works while an installed dock is running. LUMA_TRAY_SHEET=<file> saves the list.
     #[test]
@@ -842,20 +960,25 @@ mod tests {
         if let Ok(name) = std::env::var("LUMA_TRAY_CLICK") {
             let icon = list.iter().find(|i| i.name.contains(&name)).expect("that icon");
             let owner = window_of(ICONS.lock().unwrap().iter().find(|i| i.id == icon.id).unwrap().hwnd);
-            tray_click(icon.id, "right".into()).unwrap();
-            std::thread::sleep(Duration::from_millis(700));
-            let mut menu = None;
-            let mut after = None;
-            while let Ok(h) = unsafe { FindWindowExW(None, after, w!("#32768"), None) } {
-                if apps::window_pid(h) == apps::window_pid(owner) && unsafe { IsWindowVisible(h).as_bool() } {
-                    menu = Some(h);
-                }
-                after = Some(h);
+            // LUMA_TRAY_VERSION=<n>: as if the app had asked for that version.
+            if let Ok(v) = std::env::var("LUMA_TRAY_VERSION") {
+                ICONS.lock().unwrap().iter_mut().find(|i| i.id == icon.id).unwrap().version = v.parse().unwrap();
+                ICONS.lock().unwrap().iter_mut().for_each(|i| i.version_known = false);
             }
+            let before = windows_of(apps::window_pid(owner));
+            tray_click(icon.id, "right".into()).unwrap();
+            std::thread::sleep(Duration::from_millis(1800));
+            let menu: Vec<_> = windows_of(apps::window_pid(owner)).into_iter().filter(|h| !before.contains(h)).collect();
             unsafe {
                 let _ = PostMessageW(Some(owner), WM_CANCELMODE, WPARAM(0), LPARAM(0));
+                for &h in &menu {
+                    let _ = PostMessageW(Some(HWND(h as _)), WM_KEYDOWN, WPARAM(0x1B), LPARAM(0));
+                }
             }
-            println!("menu opened: {}", menu.is_some());
+            std::thread::sleep(Duration::from_millis(500));
+            let left = windows_of(apps::window_pid(owner)).iter().filter(|h| menu.contains(h)).count();
+            println!("still open afterwards: {left}");
+            println!("menu opened: {}", !menu.is_empty());
         }
         stop();
         assert!(!list.is_empty());
