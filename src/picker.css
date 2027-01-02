@@ -270,6 +270,11 @@ html.picker-page .picker2 main {
   line-height: 1.45;
 }
 
+.edit-banner.app-space-row {
+  background: var(--card-bg);
+  border-color: var(--border);
+}
+
 /* ---- size choice ---- */
 
 .sizes {

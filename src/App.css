@@ -60,8 +60,9 @@ body,
 }
 
 /* --slots (from App.tsx) keeps room for that many icons, open or not. */
-.apps[style] {
-  width: calc(var(--slots) * (var(--btn) + 2px));
+.app-box[style] {
+  width: calc((var(--slots) + 1) * (var(--btn) + 2px));
+  justify-content: center;
 }
 
 .apps-row {

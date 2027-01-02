@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
 import { type Patch, type UpdateMode, updateSettings, useSettings } from "./settings";
 import { useManualUpdate } from "./Updates";
+import { AppSpace } from "./AppSpace";
 import "./settings-page.css";
 
 type Display = { id: string; label: string; primary: boolean };
@@ -233,14 +234,10 @@ export default function SettingsPage() {
                 hint={
                   settings.app_slots === 0
                     ? "The space grows and shrinks as you open and close apps, which moves the widgets beside it."
-                    : `Keeps room for ${settings.app_slots ?? 10} apps, so the widgets stay put. With more apps than that, the icons get smaller to fit.`
+                    : "Stays the same width as you open and close apps, so the widgets stay put. With more apps than it has room for, the icons get smaller."
                 }
               >
-                <Segmented<string>
-                  value={String(settings.app_slots ?? 10)}
-                  options={[["8", "8"], ["10", "10"], ["12", "12"], ["16", "16"], ["0", "Automatic"]]}
-                  onChange={(v) => set({ app_slots: Number(v) })}
-                />
+                <AppSpace settings={settings} />
               </Row>
             </Group>
             <Group title="Look">

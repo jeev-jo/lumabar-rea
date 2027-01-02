@@ -356,3 +356,24 @@ select:focus-visible {
     flex-wrap: wrap;
   }
 }
+
+/* ---- space for app icons: − 10 apps + | Auto ---- */
+
+.segmented.app-space {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+}
+
+.segmented.app-space span {
+  min-width: 68px;
+  text-align: center;
+  font-size: 13px;
+  opacity: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.segmented.app-space button:disabled {
+  opacity: 0.35;
+  background: transparent;
+}

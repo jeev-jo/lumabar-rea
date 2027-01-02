@@ -5,6 +5,7 @@ import { byKind, GROUPS, SIZE_LABEL, WIDGETS, type WidgetKind } from "./widgets/
 import type { WidgetInstance, WidgetSide, WidgetSize } from "./widgets/shared";
 import "./widgets/widgets.css";
 import "./settings-page.css";
+import { AppSpace } from "./AppSpace";
 import "./picker.css";
 
 type Category = "all" | (typeof GROUPS)[number];
@@ -203,6 +204,14 @@ export default function WidgetPicker() {
           <button className="action primary" onClick={() => invoke("close_widget_picker")}>
             Done
           </button>
+        </div>
+
+        <div className="edit-banner app-space-row">
+          <div>
+            <b>Space for app icons</b>
+            <span>Make it narrower to leave more room for widgets. The icons get smaller when the apps don't fit.</span>
+          </div>
+          <AppSpace settings={settings} />
         </div>
 
         {groupsShown.map((g) => (

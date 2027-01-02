@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { CheckMenuItem, Menu, MenuItem, PredefinedMenuItem } from "@tauri-apps/api/menu";
 import { AppButton, useApps } from "./apps";
+import { appRoom, DEFAULT_SLOTS } from "./AppSpace";
 import { Clock, StartButton } from "./system";
 import { TrayButton } from "./tray";
 import { type Edge, updateSettings, useSettings } from "./settings";
@@ -20,17 +21,6 @@ function useClock() {
     return () => clearInterval(id);
   }, []);
   return now;
-}
-
-/** In a fixed space icons shrink to make room for more apps, down to this. */
-const SMALLEST = 0.66;
-
-/** The app area's width in full-size icons, and how much the icons shrink in it. */
-export function appRoom(count: number, slots: number) {
-  if (!slots) return null;
-  // Still too many at the smallest size: widen the space, so every app stays visible.
-  const wide = Math.max(slots, Math.ceil(count * SMALLEST));
-  return { wide, scale: Math.min(1, wide / Math.max(count, 1)) };
 }
 
 export default function App() {
@@ -81,7 +71,7 @@ export default function App() {
   const draggedPin = useRef<string | null>(null);
   const now = useClock();
   const apps = useApps();
-  const room = appRoom(apps.length, settings?.app_slots ?? 10);
+  const room = appRoom(apps.length, settings?.app_slots ?? DEFAULT_SLOTS);
   const updates = useUpdateCheck(settings?.updates);
 
   function dropOnPin(targetKey: string) {
@@ -190,10 +180,11 @@ export default function App() {
           <DockWidgets widgets={leftWidgets} all={allWidgets} side="left" edit={editing} />
         )}
         {/* Start and the apps share one box. Its width is fixed, so opening and
-            closing apps doesn't push the widgets around. */}
-        <div className="app-box">
+            closing apps doesn't push the widgets around; with room to spare they
+            sit in the middle, as on the Windows 11 taskbar. */}
+        <div className="app-box" style={room ? ({ "--slots": room.wide, "--apps-fit": room.scale } as React.CSSProperties) : undefined}>
           <StartButton />
-          <div className="apps" style={room ? ({ "--slots": room.wide, "--apps-fit": room.scale } as React.CSSProperties) : undefined}>
+          <div className="apps">
             <div className="apps-row">
               {apps.length === 0 && <span className="brand">luma</span>}
               {apps.map((app) => (
