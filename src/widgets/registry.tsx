@@ -460,7 +460,7 @@ const MORE: WidgetKind[] = [
   w("vpn", "VPN", "System", "Whether a VPN is on, with Connect and Disconnect for the ones set up in Windows.", SM, "m", [330, 300], { Tile: Q.VpnTile, Panel: Q.VpnPanel }),
   w("devices", "Device batteries", "System", "This PC and your Bluetooth headphones, mouse and more, as rings.", ALL, "m", [320, 340], { Tile: Q.DevicesTile, Panel: Q.DevicesPanel }),
   w("notifications", "Notifications", "System", "Open the notification center.", SM, "s", [300, 180], { Tile: P.NotificationsTile, Panel: P.NotificationsPanel }),
-  w("keyboard", "Keyboard", "System", "Open the on-screen keyboard.", SM, "s", [300, 180], { Tile: P.KeyboardTile, Panel: P.KeyboardPanel }),
+  w("keyboard", "Keyboard", "System", "Open or close Windows' On-Screen Keyboard.", SM, "s", [300, 180], { Tile: P.KeyboardTile, Panel: P.KeyboardPanel }),
   w("battery_ring", "Battery ring", "System", "Charge as a ring that pulses while plugged in.", ALL, "s", [300, 220], { Tile: P.BatteryRingTile, Panel: BatteryPanel }),
   w("battery_core", "Battery core", "System", "An energy core with twelve cells lit to the charge.", ALL, "s", [300, 220], { Tile: P.BatteryCoreTile, Panel: BatteryPanel }),
   w("battery_dots", "Battery dots", "System", "A dot-matrix battery.", ALL, "m", [300, 220], { Tile: P.BatteryDotsTile, Panel: BatteryPanel }),

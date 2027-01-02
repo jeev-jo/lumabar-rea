@@ -101,6 +101,8 @@ pub struct Settings {
     pub peek_button: bool,
     /// The ^ button that opens other apps' tray icons.
     pub tray_button: bool,
+    /// Room kept for app icons, in icons; 0 lets it grow and shrink with the apps.
+    pub app_slots: u32,
     /// What to do about new versions: "notify", "auto" (install) or "off".
     pub updates: String,
     /// Whether "Start with Windows" has been switched on by default yet. Done
@@ -124,6 +126,7 @@ impl Default for Settings {
             glance: true,
             peek_button: true,
             tray_button: true,
+            app_slots: 10,
             updates: "notify".into(),
             autostart_defaulted: false,
             app_icons: Default::default(),
@@ -220,6 +223,7 @@ pub struct Patch {
     glance: Option<bool>,
     peek_button: Option<bool>,
     tray_button: Option<bool>,
+    app_slots: Option<u32>,
     updates: Option<String>,
     /// `Some("")` means "primary display".
     display: Option<String>,
@@ -252,6 +256,9 @@ pub fn update_settings(app: AppHandle, patch: Patch) -> Settings {
         }
         if let Some(v) = patch.tray_button {
             s.tray_button = v;
+        }
+        if let Some(v) = patch.app_slots {
+            s.app_slots = if v == 0 { 0 } else { v.clamp(4, 24) };
         }
         if let Some(v) = patch.updates.filter(|v| ["notify", "auto", "off"].contains(&v.as_str())) {
             s.updates = v;

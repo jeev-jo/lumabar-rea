@@ -48,12 +48,28 @@ body,
 
 /* ---- apps ---------------------------------------------------------- */
 
-.apps {
+.app-box {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 1;
-  min-width: 0;
+  flex: none;
+  height: var(--btn);
+  border-radius: 11px;
+  background: var(--hover);
+  box-shadow: var(--highlight);
+}
+
+/* --slots (from App.tsx) keeps room for that many icons, open or not. */
+.apps[style] {
+  width: calc(var(--slots) * (var(--btn) + 2px));
+}
+
+.apps-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  zoom: var(--apps-fit, 1);
 }
 
 /* Too much for the screen: everything on the bar shrinks by the same amount

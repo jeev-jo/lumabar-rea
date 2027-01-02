@@ -22,6 +22,17 @@ function useClock() {
   return now;
 }
 
+/** In a fixed space icons shrink to make room for more apps, down to this. */
+const SMALLEST = 0.66;
+
+/** The app area's width in full-size icons, and how much the icons shrink in it. */
+export function appRoom(count: number, slots: number) {
+  if (!slots) return null;
+  // Still too many at the smallest size: widen the space, so every app stays visible.
+  const wide = Math.max(slots, Math.ceil(count * SMALLEST));
+  return { wide, scale: Math.min(1, wide / Math.max(count, 1)) };
+}
+
 export default function App() {
   const settings = useSettings();
   const edge: Edge = settings?.edge ?? "bottom";
@@ -70,6 +81,7 @@ export default function App() {
   const draggedPin = useRef<string | null>(null);
   const now = useClock();
   const apps = useApps();
+  const room = appRoom(apps.length, settings?.app_slots ?? 10);
   const updates = useUpdateCheck(settings?.updates);
 
   function dropOnPin(targetKey: string) {
@@ -175,28 +187,28 @@ export default function App() {
       >
         {settings?.style === "liquid" && <LiquidGlass radius={8} />}
         {(leftWidgets.length > 0 || editing) && (
-          <>
-            <DockWidgets widgets={leftWidgets} all={allWidgets} side="left" edit={editing} />
-            <span className="divider" />
-          </>
+          <DockWidgets widgets={leftWidgets} all={allWidgets} side="left" edit={editing} />
         )}
-        <StartButton />
-        <div className="apps">
-          {apps.length === 0 && <span className="brand">luma</span>}
-          {apps.map((app) => (
-            <AppButton
-              key={app.key}
-              app={app}
-              onDragStartPin={(k) => (draggedPin.current = k)}
-              onDropOnPin={dropOnPin}
-            />
-          ))}
+        {/* Start and the apps share one box. Its width is fixed, so opening and
+            closing apps doesn't push the widgets around. */}
+        <div className="app-box">
+          <StartButton />
+          <div className="apps" style={room ? ({ "--slots": room.wide, "--apps-fit": room.scale } as React.CSSProperties) : undefined}>
+            <div className="apps-row">
+              {apps.length === 0 && <span className="brand">luma</span>}
+              {apps.map((app) => (
+                <AppButton
+                  key={app.key}
+                  app={app}
+                  onDragStartPin={(k) => (draggedPin.current = k)}
+                  onDropOnPin={dropOnPin}
+                />
+              ))}
+            </div>
+          </div>
         </div>
         {(rightWidgets.length > 0 || editing) && (
-          <>
-            <span className="divider" />
-            <DockWidgets widgets={rightWidgets} all={allWidgets} side="right" edit={editing} />
-          </>
+          <DockWidgets widgets={rightWidgets} all={allWidgets} side="right" edit={editing} />
         )}
         <span className="divider" />
         {updates.update && settings?.updates !== "off" && (

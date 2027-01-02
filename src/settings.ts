@@ -24,6 +24,8 @@ export type Settings = {
   peek_button: boolean;
   /** The ^ button that opens other apps' tray icons. */
   tray_button: boolean;
+  /** Room kept for app icons, in icons; 0 lets it grow and shrink with the apps. */
+  app_slots: number;
   /** New versions: tell me ("notify"), install them ("auto"), or don't check ("off"). */
   updates: UpdateMode;
 };

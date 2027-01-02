@@ -637,9 +637,9 @@ export function KeyboardPanel() {
   return (
     <div className="panel">
       <h3>On-screen keyboard</h3>
-      <p className="fine">Click the tile to open the touch keyboard (or the classic on-screen keyboard on PCs without one).</p>
+      <p className="fine">Click the tile to open Windows' On-Screen Keyboard, and click it again to close it.</p>
       <div className="actions">
-        <button onClick={() => invoke("open_on_screen_keyboard")}>Open</button>
+        <button onClick={() => invoke("open_on_screen_keyboard")}>Open or close</button>
         <button className="link" onClick={() => settingsPage("typing")}>
           Typing settings
         </button>

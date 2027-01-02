@@ -9,9 +9,10 @@ use std::process::Command;
 
 use serde::Serialize;
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_SNAPSHOT, VK_SPACE};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_SNAPSHOT, VK_SPACE};
 use windows::Win32::UI::Shell::ShellExecuteW;
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, IsIconic, SW_SHOWNORMAL};
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -259,14 +260,45 @@ pub async fn airplane_set(on: bool) -> Result<(), String> {
 
 // ---- Notifications and keyboard -----------------------------------------------
 
+/// Windows' On-Screen Keyboard: opens it, or closes it if it's showing.
+/// (Not the touch keyboard: its program, TabTip, usually runs already, and
+/// starting it again shows nothing.)
 #[tauri::command]
 pub fn open_on_screen_keyboard() {
-    // The touch keyboard where it exists, else the classic on-screen keyboard.
-    let tabtip = Path::new(r"C:\Program Files\Common Files\microsoft shared\ink\TabTip.exe");
-    if tabtip.exists() {
-        shell_open(&tabtip.to_string_lossy(), None);
+    let showing = osk_window().is_some_and(|h| unsafe { !IsIconic(h).as_bool() });
+    if showing {
+        // Its own shortcut, Win+Ctrl+O, turns it off.
+        crate::system::chord(&[VK_LWIN, VK_CONTROL, VIRTUAL_KEY(b'O' as u16)]);
     } else {
         shell_open("osk.exe", None);
+    }
+}
+
+fn osk_window() -> Option<HWND> {
+    unsafe { FindWindowW(w!("OSKMainClass"), PCWSTR::null()) }.ok().filter(|h| !h.is_invalid())
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    /// Opens and closes the real On-Screen Keyboard, twice.
+    #[test]
+    #[ignore]
+    fn live_on_screen_keyboard() {
+        let wait = |open: bool| (0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            osk_window().is_some() == open
+        });
+        assert!(osk_window().is_none(), "close the keyboard first");
+        for _ in 0..2 {
+            open_on_screen_keyboard();
+            assert!(wait(true), "it opens");
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            open_on_screen_keyboard();
+            assert!(wait(false), "it closes");
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     }
 }
 

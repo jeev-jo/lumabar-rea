@@ -227,6 +227,21 @@ export default function SettingsPage() {
               <Row icon={ICONS.size} title="Size" hint="Icon and widget size. The dock also shrinks when there's too much for the screen.">
                 <Segmented value={settings.size} options={[["small", "Small"], ["medium", "Medium"], ["large", "Large"]]} onChange={(size) => set({ size })} />
               </Row>
+              <Row
+                icon={ICONS.grid}
+                title="Space for app icons"
+                hint={
+                  settings.app_slots === 0
+                    ? "The space grows and shrinks as you open and close apps, which moves the widgets beside it."
+                    : `Keeps room for ${settings.app_slots ?? 10} apps, so the widgets stay put. With more apps than that, the icons get smaller to fit.`
+                }
+              >
+                <Segmented<string>
+                  value={String(settings.app_slots ?? 10)}
+                  options={[["8", "8"], ["10", "10"], ["12", "12"], ["16", "16"], ["0", "Automatic"]]}
+                  onChange={(v) => set({ app_slots: Number(v) })}
+                />
+              </Row>
             </Group>
             <Group title="Look">
               <Row
